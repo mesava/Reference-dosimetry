@@ -30,8 +30,9 @@
   --trend-1: #2a78d6; --trend-2: #eb6834; --trend-3: #1baf7a; --trend-4: #eda100;
   --trend-5: #e87ba4; --trend-6: #008300; --trend-7: #4a3aa7; --trend-8: #e34948;
 
-  --font-display: "IBM Plex Sans Condensed", "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
-  --font-body: "Golos Text", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* Onest (с 0.81.0) — заголовки и текст одним шрифтом с полной кириллицей; файлы — fonts/ */
+  --font-display: "Onest", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-body: "Onest", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
 
   --radius: 6px;

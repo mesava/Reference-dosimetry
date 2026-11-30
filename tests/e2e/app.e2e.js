@@ -72,7 +72,7 @@ const INJECT = () =>
     setTimeout(() => resolve({ blocked: '', ran: !!window.__injected }), 1000);
   });
 const fontsOk = () =>
-  document.fonts.ready.then(() => ['400 16px "Golos Text"', '600 16px "Golos Text"', '500 16px "IBM Plex Sans Condensed"', '400 16px "JetBrains Mono"'].map((f) => document.fonts.check(f, 'Аа')));
+  document.fonts.ready.then(() => ['400 16px "Onest"', '600 16px "Onest"', '700 16px "Onest"', '400 16px "JetBrains Mono"'].map((f) => document.fonts.check(f, 'Аа')));
 
 test('шрифты свои и политика CSP (0.49.1): нет запросов к другим сайтам, чужой встроенный скрипт не выполняется', async () => {
   const { page, errors } = await openPage(browser, { fakefs: false });
@@ -81,7 +81,7 @@ test('шрифты свои и политика CSP (0.49.1): нет запро�
   await page.goto(`${server.url}/index.html#history`);
   await page.waitForSelector('#hs_machine');
   // шрифты нужны странице: загружаем их текстом и ждём
-  await page.evaluate(() => Promise.all(['400 16px "Golos Text"', '600 16px "Golos Text"', '500 16px "IBM Plex Sans Condensed"', '400 16px "JetBrains Mono"'].map((f) => document.fonts.load(f, 'Аа'))));
+  await page.evaluate(() => Promise.all(['400 16px "Onest"', '600 16px "Onest"', '700 16px "Onest"', '400 16px "JetBrains Mono"'].map((f) => document.fonts.load(f, 'Аа'))));
   assert.deepEqual(await page.evaluate(fontsOk), [true, true, true, true]);
   assert.deepEqual([...hosts], [new URL(server.url).host]);
   assert.match(await page.getAttribute('meta[http-equiv="Content-Security-Policy"]', 'content'), /script-src 'self';/);
@@ -98,7 +98,7 @@ test('автономный файл dist/index.html: шрифты встроен
   });
   await page.goto(`${pathToFileURL(ROOT).href}dist/index.html#history`);
   await page.waitForSelector('#hs_machine');
-  await page.evaluate(() => Promise.all(['400 16px "Golos Text"', '600 16px "Golos Text"', '500 16px "IBM Plex Sans Condensed"', '400 16px "JetBrains Mono"'].map((f) => document.fonts.load(f, 'Аа'))));
+  await page.evaluate(() => Promise.all(['400 16px "Onest"', '600 16px "Onest"', '700 16px "Onest"', '400 16px "JetBrains Mono"'].map((f) => document.fonts.load(f, 'Аа'))));
   assert.deepEqual(await page.evaluate(fontsOk), [true, true, true, true]);
   assert.deepEqual([...hosts], []);
   assert.match(await page.getAttribute('meta[http-equiv="Content-Security-Policy"]', 'content'), /script-src 'sha256-[A-Za-z0-9+/]+=*';.*font-src data:/);
