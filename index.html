@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <meta name="theme-color" content="#0d6670">
-<link rel="stylesheet" href="src/ui/styles.css?v=0.81.0">
+<link rel="stylesheet" href="src/ui/styles.css?v=0.81.1">
 </head>
 <body>
 <header class="topbar">
@@ -4162,10 +4162,11 @@
         <li>Varian TrueBeam — фотоны 6 и 10 МВ, 6 и 10 МВ БВФ (TRS-398);</li>
         <li>Varian Halcyon — фотоны 6 МВ БВФ: 12 протоколов за 8 дат 2023–2024 (TRS-398), с записью в журнал;</li>
         <li>Theratron Equinox 100 — ⁶⁰Co: 2 протокола, поля 5×5, 10×10 и 20×20 см (TRS-398);</li>
+        <li>брахитерапия HDR — сила источника в фантоме PTW 9193: 11 проверок ⁶⁰Co (SagiNova, MultiSource, АГАТ-ВТ, Нуклетрим) и 1 ¹⁹²Ir (DIN 6809-2 / DGMP 13, Azhari, Ubrich), совпадение с расчётом отделений до 0,011 %;</li>
         <li>два ускорителя одного отделения — фотоны 6 и 10 МВ, 6 и 10 МВ БВФ: калибровка в воде и проверка выхода в пластинах RW3 («В пластинах»: доза в пластинах без перевода в воду);</li>
         <li>бюджет неопределённости для 6 МВ Elekta Versa HD (TRS-398, табл. 17, с собственными оценками строк) — u<sub>c</sub> и U совпадают с независимым расчётом.</li>
       </ul>
-      <p class="start-when">Всего 5 ускорителей и 1 аппарат ⁶⁰Co, 22 пучка, 6 моделей камер. При тех же входных данных (k<sub>Q</sub>, k<sub>vol</sub>, T₀, P₀), что в независимом расчёте, доза совпадает до 0,001 % или до последнего знака протокола. Перекрёстная калибровка, ошибка таймера ⁶⁰Co и TG-51 на независимых данных пока не проверены.</p>
+      <p class="start-when">Всего 5 ускорителей, 1 аппарат ⁶⁰Co и 12 источников HDR-брахитерапии, 22 пучка, 6 моделей камер. При тех же входных данных (k<sub>Q</sub>, k<sub>vol</sub>, T₀, P₀), что в независимом расчёте, доза совпадает до 0,001 % или до последнего знака протокола. Перекрёстная калибровка, ошибка таймера ⁶⁰Co и TG-51 на независимых данных пока не проверены.</p>
     </section>
 </main>
 </div>
@@ -4192,6 +4193,6 @@
   <div class="dlg-body" id="kv-din-body"></div>
 </dialog>
 
-<script type="module" src="src/ui/app.js?v=0.81.0"></script>
+<script type="module" src="src/ui/app.js?v=0.81.1"></script>
 </body>
 </html>
