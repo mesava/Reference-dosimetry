@@ -304,7 +304,7 @@ function protClimate() {
 function protMethod() {
   const t = {
     well: L('IAEA TRS-492 (2023), гл. 8: ОМВК колодезной камерой (ур. 21, 27); сравнение с сертификатом — разд. 8.6.2', 'IAEA TRS-492 (2023), Ch. 8: RAKR with a well-type chamber (Eq. 21, 27); comparison with the certificate: Sec. 8.6.2'),
-    phantom: L('DIN 6809-2, DGMP-Bericht 13, руководство PTW к фантому 9193; сравнение с сертификатом — IAEA TRS-492 (2023), разд. 8.6.2', 'DIN 6809-2, DGMP Report 13, PTW manual of the 9193 phantom; comparison with the certificate: IAEA TRS-492 (2023), Sec. 8.6.2'),
+    phantom: L('DIN 6809-2:1993 (отменён, заменён DIN 6803-2:2020), DGMP-Bericht 13, руководство PTW к фантому 9193; сравнение с сертификатом — IAEA TRS-492 (2023), разд. 8.6.2', 'DIN 6809-2:1993 (withdrawn, superseded by DIN 6803-2:2020), DGMP Report 13, PTW manual of the 9193 phantom; comparison with the certificate: IAEA TRS-492 (2023), Sec. 8.6.2'),
     stab: L(`IAEA TRS-492 (2023), разд. 8.5; метод: ${stabMethodText(form.st_method)}`, `IAEA TRS-492 (2023), Sec. 8.5; method: ${stabMethodText(form.st_method)}`),
     cross: L('IAEA TRS-492 (2023), разд. 7.7, ур. 18–20 (сличение с эталонной камерой)', 'IAEA TRS-492 (2023), Sec. 7.7, Eq. 18–20 (cross-calibration against the reference chamber)'),
     sweet: L('IAEA TRS-492 (2023), разд. 8.2.1 (кривая отклика по положению источника)', 'IAEA TRS-492 (2023), Sec. 8.2.1 (response curve by source position)'),

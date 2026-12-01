@@ -25,6 +25,7 @@
 - Дата без времени принимается 00:00 (так считает таблица распада производителя); ошибка не больше ln2·1 сут/T½ — для ¹⁹²Ir около 0,94 %, для ⁶⁰Co 0,04 %; программа об этом предупреждает.
 - Лист «Распад» (с 0.80.0 — как «Калькулятор распада» книги отделения): K₀ — из сертификата (раздел 1) или от измерения листа колодезной камеры или фантома; A₀ — отдельно, со своей датой (в паспорте даты активности и ОМВК могут быть разными), пусто — из сертификата в активности или из ОМВК через Γ<sub>δ</sub> (кажущаяся активность, справочно, TRS-492, прил. I). На дату расчёта (пусто — сейчас): Δt и 2<sup>−Δt/T½</sup> для A и K, λ = ln2/T½, A(t) в ГБк и Ки, K̇(t) в Гр/с, мГр/ч, мкГр/ч и S<sub>K</sub>; проверка K̇ = A(t)·Γ<sub>δ</sub> против K̇(t) (разница двух оценок); диапазон K̇(t)·(1 ± U) по неопределённости паспорта (пусто — 5 %). Прогноз — от даты расчёта по неделям, 8 строк (шаг и пределы можно задать), с выгрузкой в CSV; с 0.80.3 таблица начинается не раньше даты отсчёта (сертификата или измерения). Активность — только для сверки с паспортом: TRS-492 (дополнение I) относит кажущуюся активность к устаревшим величинам, сила источника и сравнение с сертификатом — по ОМВК.
 - Сравнение с сертификатом (TRS-492, разд. 8.6.2.1, HDR/PDR): |Δ| ≤ 3 % — в пределах; 3–5 % — выяснить причину; > 5 % — источник клинически не использовать, пока расхождение не выяснено.
+- Дрейф ¹⁹²Ir (подсказка с 0.81.2): по многоцентровым данным измерение в клиниках систематически выше сертификата, расхождение растёт примерно на 0,15 % в год (с 2009 г. по Simpson et al. 2026, после 2018 г. по Vijande et al. 2025), в 2025 г. в среднем около +1–2 %; для ⁶⁰Co дрейфа нет. Пороги 3 % и 5 % остаются прежними.
 - Согласие в пределах неопределённостей (TRS-492, разд. 8.6.2.1, с 0.78.0): сертификат и измерение должны совпадать в пределах своих расширенных неопределённостей при k = 2. U сертификата вводится с её k (2 или 3) и пересчитывается к k = 2; пусто — типичные 5 % при k = 3, т. е. 3,3 % при k = 2. Предел — √(U<sub>серт</sub>² + U<sub>изм</sub>²), U<sub>изм</sub> — из бюджета листа; результат — в разделе «Неопределённость» и в заключении протокола.
 
 ## Колодезная камера
@@ -68,6 +69,8 @@ K̇ (Гр/ч на 1 м) = c · N · Ṁ · k<sub>A</sub>, где множите�
 
 N<sub>раб</sub> = M<sub>эт</sub>/M<sub>раб</sub> · N<sub>эт</sub> · k<sub>sm,sm0</sub> (TRS-492, ур. (18)–(20)): тот же источник, тот же держатель, показания исправлены (k<sub>TP</sub>, утечка, k<sub>elec</sub>) и приведены к одному времени (k<sub>dec</sub> по разнице времени измерений). Между нуклидами (¹⁹²Ir ↔ ⁶⁰Co) сличение не допускается (разд. 7.7). С прежним N рабочей камеры сравнивается отличие, %.
 
+Смена эталона меняет N (подсказка с 0.81.2): в PTB для ¹⁹²Ir коэффициент колодезных камер уменьшен на 0,34 % в 2018 г. (ICRU 90) и на 0,83 % в 2023 г.; PTW применяет суммарно −1,17 % к своим калибровкам с ноября 2023 г. (по Simpson et al. 2026). Если эталонная камера калибровалась в PTW до и после этой даты, отличие нового N от прежнего около 1,2 % ожидаемо.
+
 ## Стабильность
 
 Отклонение показания, приведённого к T<sub>0</sub>, P<sub>0</sub> и на распад контрольного источника, от исходного значения (TRS-492, разд. 8.5): контрольный источник (8.5.2), внешний пучок 6 МВ / ⁶⁰Co (8.5.3), источник HDR до замены (8.5.4) — допуск ±0,5 %; вторая камера (8.5.1, отношение M<sub>1</sub>/M<sub>2</sub>) — ±0,1 % от текущего среднего. Кнопка «Записать это значение как исходное» задаёт новое исходное значение; для второй камеры (с 0.78.0) есть кнопка «Исходное — текущее среднее записей журнала»: среднее отношение по записям стабильности этой камеры методом второй камеры раньше даты проверки.
@@ -99,11 +102,13 @@ N<sub>раб</sub> = M<sub>эт</sub>/M<sub>раб</sub> · N<sub>эт</sub> · 
 ## Литература
 
 - IAEA TRS-492. Dosimetry in Brachytherapy — An International Code of Practice for Secondary Standards Dosimetry Laboratories and Hospitals. IAEA, 2023 (рус. изд.: «Дозиметрия в брахитерапии»).
-- DIN 6809-2. Klinische Dosimetrie — Teil 2: Brachytherapie mit umschlossenen gammastrahlenden radioaktiven Stoffen.
+- DIN 6809-2:1993. Klinische Dosimetrie — Teil 2: Brachytherapie mit umschlossenen gammastrahlenden radioaktiven Stoffen. Отменён; заменён DIN 6803-2:2020-12 «Dosimetrie für die Photonen-Brachytherapie — Teil 2: Strahler, Strahlerkalibrierung, Strahlerprüfung und Dosisberechnung». Постоянные метода фантома в калькуляторе — из DGMP 13 и руководства PTW 9193, опирающихся на редакцию 1993 г.
 - DGMP-Bericht Nr. 13. Praktische Dosimetrie in der HDR-Brachytherapie. 1999, korrigierte Auflage 2006.
 - PTW-Freiburg. User Manual Afterloading Calibration Phantom Type 9193, D402.131.00/05, 2017.
 - Ubrich F., Wulff J., Engenhart-Cabillic R., Zink K. Correction factors for source strength determination in HDR brachytherapy using the in-phantom method. Z. Med. Phys. 2014; 24: 138–152.
 - Azhari H. A., Hensley F., Schütte W., Zakaria G. A. Dosimetric verification of source strength for HDR afterloading units with Ir-192 and Co-60 photon sources: comparison of three different international protocols. J. Med. Phys. 2012; 37: 183–192.
 - Rivard M. J. et al. Update of AAPM Task Group No. 43 Report (TG-43U1). Med. Phys. 2004; 31: 633–674.
+- Simpson P., Debrot E., Hartfield N., Whitney D., Dempsey C. Iridium-192 high-dose-rate calibration discrepancies: A growing concern? J. Contemp. Brachytherapy 2026; 18(2): 179–186. doi:10.5114/jcb.2026.163313.
+- Vijande J. et al. Temporal drift in calibration of Ir-192 brachytherapy sources: a multi-center study on dosimetric discrepancies and metrological consistency. Phys. Imaging Radiat. Oncol. 2025; 35: 100801. doi:10.1016/j.phro.2025.100801.
 - Perez-Calatayud J. et al. Dose calculation for photon-emitting brachytherapy sources with average energy higher than 50 keV (HEBD), AAPM Report 229. Med. Phys. 2012; 39: 2904–2929.
 - Schüller A. et al. 2015 — рекомбинация в колодезных камерах PTW 33004, по ссылке TRS-492, разд. 8.2.3.7.

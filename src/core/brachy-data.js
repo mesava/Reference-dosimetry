@@ -5,7 +5,7 @@
 const REF = {
   trs492: 'IAEA TRS-492 (2023)',
   dgmp13: 'DGMP-Bericht 13 (1999, испр. изд. 2006)',
-  din: 'DIN 6809-2',
+  din: 'DIN 6809-2:1993 (отменён, заменён DIN 6803-2:2020)',
   ptw9193: 'руководство PTW 9193 (D402.131.00/05, 2017)',
   ubrich12: 'Ubrich 2012, магистерская диссертация (TU Kaiserslautern)',
   ubrich14: 'Ubrich et al. 2014, Z. Med. Phys. 24 138–52',
@@ -92,6 +92,8 @@ export const STABILITY_TOL = 0.5;
 export const WELL_REPEAT = { insertions: 3, readings: 5, trend: 0.1, sdMean: 0.1, sets: 0.2 };
 
 // ——— Метод цилиндрического фантома (фантом Кригера, PTW 9193): DIN 6809-2, DGMP-Bericht 13, руководство PTW ———
+// DIN 6809-2:1993 отменён и заменён DIN 6803-2:2020-12 (Dosimetrie für die Photonen-Brachytherapie — Teil 2); постоянные
+// метода взяты из DGMP 13 и руководства PTW 9193, которые ссылаются на редакцию 1993 г.
 
 /** Расстояние источник — центр камеры в фантоме, см, и поправка на расстояние k_r = (8/100)²: DGMP 13, ур. (12). */
 export const PHANTOM_R_CM = 8;

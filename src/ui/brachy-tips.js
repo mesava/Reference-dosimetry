@@ -10,6 +10,8 @@ const UBR = 'Ubrich et al. 2014, Z. Med. Phys. 24 138–52';
 const AZH = 'Azhari et al. 2012, J. Med. Phys. 37 183–92';
 const HEBD = 'Perez-Calatayud et al. 2012, AAPM Report 229 (HEBD)';
 const TG43 = 'Rivard et al. 2004, Med. Phys. 31 633–74 (TG-43U1)';
+const SIM = 'Simpson et al. 2026, J. Contemp. Brachyther. 18 179–86';
+const VIJ = 'Vijande et al. 2025, Phys. Imaging Radiat. Oncol. 35 100801';
 
 const pop = (title, body, src) => `<h4>${title}</h4>${body.map((p) => `<p>${p}</p>`).join('')}<p class="src">${src}</p>`;
 
@@ -133,8 +135,8 @@ const TIPS = {
     pop('RAKR, mGy/h at 1 m', ['The reference air kerma rate at the measurement time by this variant (with k<sub>A</sub>). mGy/h at 1 m × 1000 = S<sub>K</sub> in U.'], 'IAEA TRS-492 (2023), Sec. 3.1.'),
   ),
   dev: () => L(
-    pop('Отклонение от сертификата', ['(измерено − сертификат)/сертификат; сертификат пересчитан на время измерения по распаду. HDR/PDR: до 3 % — норма, 3–5 % — выяснить причину, больше 5 % — источник не применять до выяснения.'], `${T492}, разд. 8.6.2.`),
-    pop('Deviation from the certificate', ['(measured − certificate)/certificate; the certificate value is decay-corrected to the measurement time. HDR/PDR: up to 3% is fine, 3–5% investigate, above 5% do not use the source until resolved.'], 'IAEA TRS-492 (2023), Sec. 8.6.2.'),
+    pop('Отклонение от сертификата', ['(измерено − сертификат)/сертификат; сертификат пересчитан на время измерения по распаду. HDR/PDR: до 3 % — норма, 3–5 % — выяснить причину, больше 5 % — источник не применять до выяснения.', 'Для ¹⁹²Ir: многоцентровые данные показывают, что измерение в клиниках систематически выше сертификата и расхождение растёт примерно на 0,15 % в год; в 2025 г. в среднем около +1–2 %. Для ⁶⁰Co такого дрейфа нет. Пороги 3 % и 5 % от этого не меняются, но устойчивое отклонение +1–2 % у ¹⁹²Ir само по себе не признак ошибки.'], `${T492}, разд. 8.6.2; ${SIM}; ${VIJ}.`),
+    pop('Deviation from the certificate', ['(measured − certificate)/certificate; the certificate value is decay-corrected to the measurement time. HDR/PDR: up to 3% is fine, 3–5% investigate, above 5% do not use the source until resolved.', 'For ¹⁹²Ir, multicentre data show clinic measurements systematically above the certificate, with the difference growing by about 0.15% per year; about +1–2% on average in 2025. There is no such drift for ⁶⁰Co. The 3% and 5% thresholds do not change, but a steady +1–2% deviation for ¹⁹²Ir is not by itself a sign of an error.'], `IAEA TRS-492 (2023), Sec. 8.6.2; ${SIM}; ${VIJ}.`),
   ),
   Dw: () => L(
     pop('Ḋ<sub>w</sub> в точке измерения', ['Ḋ<sub>w</sub> = N<sub>D,w</sub> · Ṁ — мощность поглощённой дозы в воде, которую показывает камера в точке измерения на 8 см от источника, в ПММА фантома (для ¹⁹²Ir руководство PTW даёт то же как 0,2435 · K̇). Это не доза на 8 см в воде: фантом рассеивает иначе.'], `${ptw()}, ур. (15).`),
@@ -226,8 +228,8 @@ const TIPS = {
     pop('Well-type chamber', ['The main source strength measurement: RAKR and S<sub>K</sub> (or Ḋ<sub>w</sub> at 1 cm with an N<sub>D,w</sub> calibration) and comparison with the certificate, at each source exchange.'], 'IAEA TRS-492 (2023), Ch. 7–8.'),
   ),
   tab_phantom: () => L(
-    pop('Фантом PTW 9193', ['Измерение силы источника цилиндрической камерой в фантоме (четыре положения на 8 см) и поглощённая доза в воде на 1 и 8 см — независимая проверка колодезной камеры или основной метод, если колодезной нет.'], 'DIN 6809-2; DGMP-Bericht 13; руководство PTW 9193.'),
-    pop('PTW 9193 phantom', ['Source strength with a cylindrical chamber in the phantom (four positions at 8 cm) and the absorbed dose to water at 1 and 8 cm: an independent check of the well-type chamber, or the main method without one.'], 'DIN 6809-2; DGMP Report 13; PTW 9193 manual.'),
+    pop('Фантом PTW 9193', ['Измерение силы источника цилиндрической камерой в фантоме (четыре положения на 8 см) и поглощённая доза в воде на 1 и 8 см — независимая проверка колодезной камеры или основной метод, если колодезной нет.', 'Метод описан в DIN 6809-2:1993; этот стандарт отменён и заменён DIN 6803-2:2020. Постоянные фантома в калькуляторе — из DGMP 13 и руководства PTW, которые опираются на редакцию 1993 г.'], 'DIN 6809-2:1993 (заменён DIN 6803-2:2020-12); DGMP-Bericht 13; руководство PTW 9193.'),
+    pop('PTW 9193 phantom', ['Source strength with a cylindrical chamber in the phantom (four positions at 8 cm) and the absorbed dose to water at 1 and 8 cm: an independent check of the well-type chamber, or the main method without one.', 'The method is described in DIN 6809-2:1993; that standard was withdrawn and superseded by DIN 6803-2:2020. The phantom constants in the calculator come from DGMP 13 and the PTW manual, which rely on the 1993 edition.'], 'DIN 6809-2:1993 (superseded by DIN 6803-2:2020-12); DGMP Report 13; PTW 9193 manual.'),
   ),
   tab_tg43: () => L(
     pop('Доза TG-43 (справочно)', ['Не часть измерения: мощность дозы в воде в любых точках (r, θ) вокруг источника по формализму TG-43 с данными HEBD (Λ, g<sub>L</sub>, F). Для сверки точек дозы с системой планирования после ввода нового источника. Доза по измерению уже есть на листах «Фантом PTW 9193» и «Колодезная камера».'], 'AAPM TG-43U1 (Rivard 2004), ур. (1), (4); HEBD (Perez-Calatayud 2012).'),
@@ -291,8 +293,8 @@ const TIPS = {
     pop('Decay between the measurements k<sub>dec</sub>', ['If the field chamber was measured after the reference one, its reading is decay-corrected to the reference measurement time: k<sub>dec</sub> = 2<sup>Δt/T½</sup>. For ¹⁹²Ir one hour is about 0.04%.'], 'IAEA TRS-492 (2023), Sec. 7.7; Eq. (8)–(9).'),
   ),
   x_fld_prev: () => L(
-    pop('Прежний коэффициент рабочей камеры', ['Для сравнения: новый N<sub>field</sub> против прежнего. Изменение больше 0,5 % — повод проверить условия сличения и стабильность рабочей камеры. Единица — как у эталонной камеры.'], `${T492}, разд. 7.7, 8.5.`),
-    pop('Previous field chamber coefficient', ['For comparison: the new N<sub>field</sub> against the previous one. A change above 0.5% calls for checking the cross-calibration conditions and the field chamber stability. Unit as for the reference chamber.'], 'IAEA TRS-492 (2023), Sec. 7.7, 8.5.'),
+    pop('Прежний коэффициент рабочей камеры', ['Для сравнения: новый N<sub>field</sub> против прежнего. Изменение больше 0,5 % — повод проверить условия сличения и стабильность рабочей камеры. Единица — как у эталонной камеры.', 'Смена эталона тоже меняет N: в PTB для ¹⁹²Ir коэффициент колодезных камер уменьшен на 0,34 % в 2018 г. (ICRU 90) и на 0,83 % в 2023 г.; PTW применяет суммарно −1,17 % к своим калибровкам с ноября 2023 г. Если эталонную камеру калибровали в PTW до и после этой даты, разница около 1,2 % ожидаема.'], `${T492}, разд. 7.7, 8.5; ${SIM}.`),
+    pop('Previous field chamber coefficient', ['For comparison: the new N<sub>field</sub> against the previous one. A change above 0.5% calls for checking the cross-calibration conditions and the field chamber stability. Unit as for the reference chamber.', 'A change of the primary standard also changes N: for ¹⁹²Ir, PTB lowered well-type chamber coefficients by 0.34% in 2018 (ICRU 90) and by 0.83% in 2023; PTW applies −1.17% in total to its calibrations from November 2023. If the reference chamber was calibrated at PTW before and after that date, a difference of about 1.2% is expected.'], `IAEA TRS-492 (2023), Sec. 7.7, 8.5; ${SIM}.`),
   ),
   // стабильность
   st_method: () => L(
