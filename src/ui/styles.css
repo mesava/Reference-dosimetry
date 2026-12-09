@@ -1001,6 +1001,8 @@ details.howto[open] > summary::before { transform: rotate(90deg); }
 details.howto > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .howto-body { padding: 0 16px 12px; font-size: 13.5px; line-height: 1.5; }
 .howto-body h3 { margin: 10px 0 4px; font: 600 12px var(--font-display); text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.step h3.hs-sub { margin: 18px 0 6px; font-size: 15px; }
+#hs-q-box h3.hs-sub { margin-top: 4px; }
 .howto-body ul, .howto-body ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
 @media (prefers-reduced-motion: reduce) { details.howto > summary::before { transition: none; } }
 @media print { details.howto { display: none !important; } }
@@ -1107,6 +1109,7 @@ svg .ln.lim3 { stroke: var(--err); stroke-width: 1.25; stroke-dasharray: 6 4; }
 svg .mk.sig { fill: var(--err); }
 svg .mk.hollow.sig { fill: var(--sheet); stroke: var(--err); }
 .hs-beam-field { max-width: 22rem; margin-bottom: 8px; }
+.hs-beam-field.hs-qtol-field { max-width: 30rem; }
 .hs-spc-summary { margin-top: 8px; font-size: 13.5px; }
 .hs-spc-summary p { margin: 0 0 6px; }
 .hs-spc-summary .spc-signals { margin: 0 0 6px; padding-left: 1.2em; }

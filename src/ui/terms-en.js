@@ -174,6 +174,25 @@ export const TERMS_EN = {
 <p class="src">TG-51, Sec. VIII; TG-51 addendum, Secs. 4.H, 4.K; Report 374, Sec. 3.</p>`,
   },
 
+  qtrend: {
+    title: 'Beam quality by calibration: change from baseline',
+    html: `
+<p>The beam quality index measured at a calibration is compared with the baseline, the first calibration of the count with a measured quality (usually commissioning or the first journal record). A change of the index indicates a change of the beam energy: k<sub>Q</sub>, depth doses and the treatment planning system data depend on it.</p>
+<ul>
+<li><b>TPR<sub>20,10</sub></b> (TRS-398 Rev.1) and <b>%dd(10)<sub>x</sub></b> (TG-51): relative change, %: (Q/Q<sub>baseline</sub> − 1)·100.</li>
+<li>Electron <b>R<sub>50</sub></b>: change in millimetres: (R<sub>50</sub> − R<sub>50,baseline</sub>)·10 (R<sub>50</sub> in g/cm²; in water 1 g/cm² = 1 cm).</li>
+<li>Only calibrations are used. In an output check the quality is taken from the calibration, and the "value already known" (TPR<sub>20,10</sub>) and "manual entry" (%dd(10)<sub>x</sub>) methods are not measurements: such records are not plotted.</li>
+<li>The count restarts at a journal record marked "New chart count" (after a repair or energy retuning): its calibration becomes the new baseline.</li>
+</ul>
+<h4>Tolerance (annual check, from baseline)</h4>
+<ul>
+<li>AAPM MPPG 8.b (2023), Table 4: photons 1% of the PDD or TPR at the reference depth (D4); electrons 2 mm change of R<sub>50</sub> (D3).</li>
+<li>AAPM TG-142 (2009), Table III: photons 1% from baseline (PDD<sub>10</sub> or TMR<sup>20</sup><sub>10</sub>); electrons R<sub>50</sub> 1 mm.</li>
+</ul>
+<p>MPPG 8.b is newer and does not supersede TG-142; the tolerance is selected above the plot. If your department's procedure uses another tolerance, follow it.</p>
+<p class="src">TRS-398 Rev.1, Sects 6.3 and 7.3 (quality indices); AAPM MPPG 8.b (Krauss R F et al., J Appl Clin Med Phys 2023, 24:e14160), Table 4; AAPM TG-142 (Klein E E et al., Med Phys 2009, 36:4197), Table III.</p>`,
+  },
+
   ndw: {
     title: 'N<sub>D,w</sub> — chamber calibration coefficient',
     html: `

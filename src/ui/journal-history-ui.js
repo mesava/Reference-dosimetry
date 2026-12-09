@@ -20,6 +20,7 @@ import { normalizeKvVisit, computeKvVisit } from '../core/kv-session.js';
 import { kvProtocolHtml } from './kv-summary-ui.js';
 import { BR_ALL, isBrachyPick, hasBrachy, brachyPickOptions, brachyPickValid, brachyPickText, brachyPickRecords, brachyRecordsHtml, brachyCharts, brachyChartsHtml, drawBrachyCharts, brachyMessages, isoDateText, recordOut } from './brachy-log-ui.js';
 import { removeBrachyRecord, brachySheetText } from '../core/brachy-records.js';
+import { qualitySeries, qualityMessages, qualityParamText, QUALITY_TOLS, QUALITY_TOL_DEFAULT } from '../core/journal-quality.js';
 
 const ROOT = () => $('#module-history');
 let setStatus = () => {};
@@ -30,6 +31,16 @@ let spcBeamId = ''; // пучок контрольной карты
 let commonRes = null; // общая часть записей показанного вида
 let checkKey = ''; // пара камер «Контроля дозиметра»
 let checkRes = null; // её карта и оценка стабильности
+// допуск на изменение качества пучка (MPPG 8.b или TG-142) — настройка страницы, не журнала
+const QTOL_KEY = 'reference-dosimetry.qualityTol';
+let qualityTolKey = (() => {
+  try {
+    const v = localStorage.getItem(QTOL_KEY);
+    return v && QUALITY_TOLS[v] ? v : QUALITY_TOL_DEFAULT;
+  } catch {
+    return QUALITY_TOL_DEFAULT;
+  }
+})();
 /** Ряды трендов выбранного аппарата и вида пучков; переключатель вида — только если у аппарата их несколько. */
 function seriesOf(j) {
   const all = trendSeries(j, machineId);
@@ -116,6 +127,95 @@ function renderChart(series) {
     withData.map((s, i) => `<span class="item">${legendSwatch({ line: true, cls: cls(i) })}<span>${esc(s.beam.name)}</span></span>`).join('') +
     `<span class="item">${legendSwatch({ cls: 't1', hollow: true })}<span>${esc(L('полый значок — проверка выхода', 'hollow marker: output check'))}</span></span>` +
     `<span class="item">${legendSwatch({ line: true, dashed: true, cls: 'aux' })}<span>${esc(L('допуск', 'tolerance'))}</span></span>`;
+}
+
+/**
+ * Качество пучка по калибровкам (раздел 5, с 0.82.0): изменение TPR20,10, %dd(10)x или R50 от базы — первой калибровки
+ * отсчёта — по датам; цвета пучков те же, что на графике «Выход по датам».
+ */
+function renderQuality(j, series) {
+  const box = $('#hs-q-box');
+  box.hidden = kindFilter === 'cobalt';
+  if (box.hidden) return;
+  $('#hs_qtol').value = qualityTolKey;
+  const order = series.map((s) => s.beam.id);
+  const cls = (beamId) => `t${(Math.max(0, order.indexOf(beamId)) % 8) + 1}`;
+  const all = qualitySeries(j, machineId, { tolKey: qualityTolKey }).filter((s) => s.kind === kindFilter);
+  const withData = all.filter((s) => s.points.length);
+  const skipped = all.reduce((n, s) => n + s.skipped, 0);
+  const chart = $('#hs-q-chart');
+  const legend = $('#hs-q-legend');
+  const el = kindFilter === 'electron';
+  const name = (s) => (withData.filter((x) => x.beam.id === s.beam.id).length > 1 ? `${s.beam.name} (${qualityParamText(s.param).name})` : s.beam.name);
+  const skippedNote = skipped
+    ? `<p class="sub-hint">${esc(L(`Не входят в график: ${skipped} ${countWord(skipped, ['калибровка', 'калибровки', 'калибровок'], ['calibration', 'calibrations'])}, где качество пучка не измерялось (значение известно или введено вручную).`, `Not on the plot: ${skipped} ${skipped === 1 ? 'calibration' : 'calibrations'} where the beam quality was not measured (known or manually entered value).`))}</p>`
+    : '';
+  if (!withData.length) {
+    chart.innerHTML = `<p class="chart-empty">${esc(el ? L('График появится после калибровки пучка электронов с измеренным R50.', 'The plot appears after an electron beam calibration with a measured R50.') : L('График появится после калибровки пучка фотонов с измеренным TPR20,10 или %dd(10)x.', 'The plot appears after a photon beam calibration with a measured TPR20,10 or %dd(10)x.'))}</p>${skippedNote}`;
+    legend.innerHTML = '';
+    $('#hs-q-table').innerHTML = '';
+    return;
+  }
+  const tol = Math.max(...withData.map((s) => s.tol));
+  const unit = el ? L('мм', 'mm') : '%';
+  const devText = (v) => `${fmtSigned(v, el ? 1 : 2)} ${unit}`;
+  const pts = withData.flatMap((s) => s.points);
+  const days = pts.map((p) => p.day);
+  const x0 = Math.min(...days);
+  const x1 = Math.max(...days);
+  const yr = Math.max(tol * 1.5, ...pts.map((p) => Math.abs(p.deviation)));
+  const t = (s) => qualityParamText(s.param);
+  const title = (s, p) =>
+    `${name(s)}, ${fmtDate(p.date)}: ${t(s).name} = ${fmt(p.value, t(s).digits)}${t(s).unit && t(s).unit !== '%' ? ` ${t(s).unit}` : t(s).unit}; ${p.status === 'base' ? L(p.restart ? 'новая база (новый отсчёт)' : 'база', p.restart ? 'new baseline (new count)' : 'baseline') : `${L('от базы', 'from baseline')} ${fmtDate(p.baseDate)}: ${devText(p.deviation)}`}`;
+  scatterChart(chart, {
+    label: el ? L('Изменение R50 от базы по датам калибровок', 'R50 change from baseline by calibration date') : L('Изменение показателя качества пучка фотонов от базы по датам калибровок', 'Photon beam quality index change from baseline by calibration date'),
+    xLabel: L('Дата калибровки', 'Calibration date'),
+    yLabel: el ? L('Изменение R50 от базы, мм', 'R50 change from baseline, mm') : L('Изменение от базы, %', 'Change from baseline, %'),
+    fmt,
+    xFmt: monthLabel,
+    xTicks: monthTicks,
+    xInclude: x0 === x1 ? [x0 - 15, x1 + 15] : [],
+    yInclude: [-yr, yr],
+    aspect: 0.42,
+    series: [
+      ...withData.map((s) => ({ cls: cls(s.beam.id), line: true, dashed: s.param === 'pdd10x', points: s.points.map((p) => ({ x: p.day, y: p.deviation })) })),
+      ...withData.map((s) => ({ cls: cls(s.beam.id), shape: 'circle', points: s.points.filter((p) => p.status !== 'base').map((p) => ({ x: p.day, y: p.deviation, title: title(s, p) })) })),
+      ...withData.map((s) => ({ cls: cls(s.beam.id), shape: 'square', points: s.points.filter((p) => p.status === 'base').map((p) => ({ x: p.day, y: p.deviation, hollow: true, title: title(s, p) })) })),
+    ],
+    lines: [
+      { cls: 'aux', a: tol, b: 0, x0: x0 - 400, x1: x1 + 400, dashed: true },
+      { cls: 'aux', a: -tol, b: 0, x0: x0 - 400, x1: x1 + 400, dashed: true },
+    ],
+    notes: [{ x: x0, y: tol, text: `+${fmt(tol, tol % 1 ? 1 : 0)} ${unit}`, anchor: 'start' }, { x: x0, y: -tol, text: `−${fmt(tol, tol % 1 ? 1 : 0)} ${unit}`, anchor: 'start', below: true }],
+    crosshair: (x) => {
+      let best = days[0];
+      for (const d of days) if (Math.abs(d - x) < Math.abs(best - x)) best = d;
+      const rows = withData
+        .map((s) => {
+          const p = s.points.find((q) => q.day === best);
+          return p ? { cls: cls(s.beam.id), y: p.deviation, text: `${name(s)}: ${fmt(p.value, t(s).digits)} (${p.status === 'base' ? L('база', 'baseline') : devText(p.deviation)})` } : null;
+        })
+        .filter(Boolean);
+      return rows.length ? { x: best, head: fmtDate(dayToIso(best)), rows } : null;
+    },
+  });
+  legend.innerHTML =
+    withData.map((s) => `<span class="item">${legendSwatch({ line: true, dashed: s.param === 'pdd10x', cls: cls(s.beam.id) })}<span>${esc(name(s))}</span></span>`).join('') +
+    `<span class="item">${legendSwatch({ shape: 'square', cls: 't1', hollow: true })}<span>${esc(L('база (первая калибровка отсчёта)', 'baseline (first calibration of the count)'))}</span></span>` +
+    `<span class="item">${legendSwatch({ line: true, dashed: true, cls: 'aux' })}<span>${esc(L('допуск', 'tolerance'))}</span></span>` +
+    skippedNote;
+  // таблица значений: строка — дата калибровки, столбец — ряд
+  const dates = [...new Set(pts.map((p) => p.date))].sort().reverse();
+  const head = `<tr><th>${esc(L('Калибровка', 'Calibration'))}</th>${withData.map((s) => `<th class="v">${esc(name(s))}<br><small>${esc(t(s).name)}${t(s).unit && t(s).unit !== '%' ? `, ${esc(t(s).unit)}` : t(s).unit === '%' ? ', %' : ''}</small></th>`).join('')}</tr>`;
+  $('#hs-q-table').innerHTML = `<table class="factors"><thead>${head}</thead><tbody>${dates
+    .map((d) => `<tr><td>${esc(fmtDate(d))}</td>${withData
+      .map((s) => {
+        const p = s.points.find((q) => q.date === d);
+        if (!p) return '<td class="v">—</td>';
+        return `<td class="v">${fmt(p.value, t(s).digits)}<br><small class="${p.status === 'out' ? 'st-out' : ''}">${esc(p.status === 'base' ? L('база', 'baseline') : devText(p.deviation))}</small></td>`;
+      })
+      .join('')}</tr>`)
+    .join('')}</tbody></table>`;
 }
 
 function renderTables(j, series) {
@@ -492,7 +592,7 @@ function renderReadout(j, series) {
   const msgs = equipmentDue(j, today()).map((d) => `<li class="${d.status === 'overdue' ? 'warn' : 'info'}"><span class="lvl">${esc(d.status === 'overdue' ? L('Срок калибровки прошёл', 'Calibration overdue') : L('Срок калибровки подходит', 'Calibration due soon'))}</span><span>${esc(`${d.text}: ${fmtDate(d.dueDate)}`)}</span></li>`);
   const noDue = equipmentNoDue(j);
   if (noDue.length) msgs.push(`<li class="info"><span class="lvl">${esc(L('Срок калибровки не задан', 'No calibration due date'))}</span><span>${esc(L(`${noDue.map((x) => x.text || (x.kind === 'chamber' ? 'камера' : 'электрометр')).join('; ')}: укажите «Действует до» в «Оборудовании», иначе напоминания о сроке калибровки не будет.`, `${noDue.map((x) => x.text || x.kind).join('; ')}: enter "Valid until" in Equipment, otherwise there will be no calibration due reminder.`))}</span></li>`);
-  for (const x of [...spcMessages(j, machineId, series.map((s) => s.beam), commonRes), ...checkSignalMessages(j, machineId)]) msgs.push(`<li class="${x.level}"><span class="lvl">${esc(x.head)}</span><span>${esc(x.text)}</span></li>`);
+  for (const x of [...spcMessages(j, machineId, series.map((s) => s.beam), commonRes), ...qualityMessages(j, machineId, { tolKey: qualityTolKey }), ...checkSignalMessages(j, machineId)]) msgs.push(`<li class="${x.level}"><span class="lvl">${esc(x.head)}</span><span>${esc(x.text)}</span></li>`);
   if (lastCal && dayNumber(today()) - dayNumber(lastCal.date) > 365) msgs.push(`<li class="info"><span class="lvl">${esc(L('Калибровка', 'Calibration'))}</span><span>${esc(L(`Последняя калибровка аппарата — больше года назад (${fmtDate(lastCal.date)}).`, `The machine's last calibration was more than a year ago (${fmtDate(lastCal.date)}).`))}</span></li>`);
   $('#hs-messages').innerHTML = msgs.join('') || `<li class="info"><span class="lvl">${esc(L('Всё в порядке', 'All clear'))}</span><span>${esc(L('Ни один срок калибровки камер и электрометров не истёк и не истекает в ближайшие 30 дней.', 'No chamber or electrometer calibration has expired or expires within the next 30 days.'))}</span></li>`;
   $('#hs-mobile-value').textContent = `${m?.name || '—'}: ${sessions.length}`;
@@ -567,6 +667,7 @@ function render() {
   const series = seriesOf(j);
   renderChart(series);
   renderControl(j, series);
+  renderQuality(j, series);
   renderTables(j, series);
   renderPlates(j);
   renderReadout(j, series);
@@ -585,6 +686,15 @@ export function initHistory() {
   $('#hs_beam').addEventListener('change', (e) => {
     spcBeamId = e.target.value;
     renderSpc(getJournal(), machineId, seriesOf(getJournal()).map((s) => s.beam), spcBeamId, { cobalt: kindFilter === 'cobalt' });
+  });
+  $('#hs_qtol').addEventListener('change', (e) => {
+    qualityTolKey = QUALITY_TOLS[e.target.value] ? e.target.value : QUALITY_TOL_DEFAULT;
+    try {
+      localStorage.setItem(QTOL_KEY, qualityTolKey);
+    } catch {
+      /* без сохранения настройки */
+    }
+    render();
   });
   $('#hs_check').addEventListener('change', (e) => {
     checkKey = e.target.value;

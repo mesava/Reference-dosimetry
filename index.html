@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <meta name="theme-color" content="#0d6670">
-<link rel="stylesheet" href="src/ui/styles.css?v=0.81.3">
+<link rel="stylesheet" href="src/ui/styles.css?v=0.82.0">
 </head>
 <body>
 <header class="topbar">
@@ -4048,7 +4048,19 @@
     </section>
 
     <section class="step hs-beam" aria-labelledby="hs-s5">
-      <header><span class="step-no">5</span><h2 id="hs-s5">k<sub>pol</sub>, k<sub>s</sub> и τ (⁶⁰Co) по калибровкам</h2></header>
+      <header><span class="step-no">5</span><h2 id="hs-s5">Калибровки: <button type="button" class="term" data-term="qtrend">качество пучка</button>, k<sub>pol</sub>, k<sub>s</sub> и τ (⁶⁰Co)</h2></header>
+      <div id="hs-q-box">
+        <h3 class="hs-sub">Качество пучка по калибровкам</h3>
+        <p class="sub-hint">Изменение показателя качества пучка от базы — первой калибровки отсчёта: TPR<sub>20,10</sub> и %dd(10)<sub>x</sub> — в процентах, R<sub>50</sub> — в миллиметрах. Берутся только калибровки с измеренным качеством. Отсчёт начинается заново с записи с отметкой «Новый отсчёт карты» (ремонт, перестройка энергии).</p>
+        <div class="field hs-beam-field hs-qtol-field"><label for="hs_qtol">Допуск</label><select id="hs_qtol">
+          <option value="mppg8b">AAPM MPPG 8.b (2023): фотоны ±1 %, R50 ±2 мм</option>
+          <option value="tg142">AAPM TG-142 (2009): фотоны ±1 %, R50 ±1 мм</option>
+        </select></div>
+        <div class="chart-box" id="hs-q-chart" data-i18n-skip></div>
+        <div class="chart-legend" id="hs-q-legend" data-i18n-skip></div>
+        <details class="jsb-more"><summary>Таблица значений</summary><div class="table-wrap" id="hs-q-table" data-i18n-skip></div></details>
+      </div>
+      <h3 class="hs-sub">k<sub>pol</sub>, k<sub>s</sub> и τ (⁶⁰Co)</h3>
       <div class="table-wrap" id="hs-ktable" data-i18n-skip></div>
     </section>
 
@@ -4193,6 +4205,6 @@
   <div class="dlg-body" id="kv-din-body"></div>
 </dialog>
 
-<script type="module" src="src/ui/app.js?v=0.81.3"></script>
+<script type="module" src="src/ui/app.js?v=0.82.0"></script>
 </body>
 </html>
