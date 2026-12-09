@@ -314,8 +314,9 @@ export function normalizeJournal(obj) {
     .filter((x) => x && typeof x === 'object')
     .map((x) => withId({ ...x, summary: { ...(x.summary || {}) } }, 'sc'))
     .sort((a, b) => String(a.date).localeCompare(String(b.date)));
-  // измерения глубинной дозы из файлов сканера (core/depth-dose.js, с 0.85.0): параметры и сравнение с базой;
-  // базовая кривая — у пучка (beam.scanBase.pdd), прежние базы параметрами — beam.scanBaseHistory
+  // измерения PDD и профилей из файлов сканера (core/depth-dose.js с 0.85.0, core/scan-profile.js с 0.86.0): параметры
+  // и сравнение с базой (kind 'pdd' | 'profile'); базовые кривые — у пучка (beam.scanBase.pdd, beam.scanBase.profiles[ось@глубина]),
+  // прежние базы параметрами — beam.scanBaseHistory
   j.scanChecks = arr(obj.scanChecks)
     .filter((x) => x && typeof x === 'object')
     .map((x) => withId({ ...x, params: { ...(x.params || {}) }, compare: { ...(x.compare || {}) }, conditions: { ...(x.conditions || {}) } }, 'dd'))

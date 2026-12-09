@@ -1,5 +1,6 @@
-// Лист «Глубинная доза» вкладок «МВ фотоны» и «Электроны» (0.85.0): загрузка файла сканера (синтетический PTW MCC),
-// выбор кривой, «Сделать базовой», сравнение и запись измерения, замена базы с причиной, тренд и удаление записи.
+// Лист «PDD и профили» (до 0.86.0 — «Глубинная доза») вкладок «МВ фотоны» и «Электроны» (0.85.0): загрузка файла сканера (синтетический PTW MCC),
+// выбор кривой, «Сделать базовой», сравнение и запись измерения, замена базы с причиной, тренд и удаление записи;
+// профили (0.86.0): переключатель «PDD | Профили», база на ось, глубину и поле, OAF и допуски, автопереключение по файлу.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, launch, openPage } from './helpers.js';
@@ -36,6 +37,21 @@ function mcc(scans, modality = 'X') {
   return { name: 'scan.mcc', mimeType: 'text/plain', buffer: Buffer.from(lines.join('\n')) };
 }
 
+/** PTW MCC с профилями: [{ axis 'X'|'Y', depth мм, field см, tilt — наклон, доля на мм; date }]. */
+function mccProfiles(scans) {
+  const lines = ['BEGIN_SCAN_DATA'];
+  scans.forEach((s, i) => {
+    const hw = s.field * 5;
+    const pts = [];
+    for (let x = -s.field * 9; x <= s.field * 9; x += 1) pts.push([x, (100 * (1 + 0.000004 * x * x) * (1 + (s.tilt ?? 0) * x)) / ((1 + Math.exp((x - hw) / 2.5)) * (1 + Math.exp((-x - hw) / 2.5)))]);
+    lines.push(`BEGIN_SCAN  ${i + 1}`, `MEAS_DATE=${s.date}`, 'MODALITY=X', 'ENERGY=6.00', 'SSD=1000.00', `SCAN_CURVETYPE=${s.axis === 'Y' ? 'INPLANE' : 'CROSSPLANE'}_PROFILE`,
+      `SCAN_DEPTH=${s.depth}.00`, `FIELD_INPLANE=${s.field * 10}.00`, `FIELD_CROSSPLANE=${s.field * 10}.00`, 'DETECTOR_NAME=PTW 31021', 'BEGIN_DATA',
+      ...pts.map(([x, y]) => `\t${x.toFixed(2)}\t${y.toFixed(4)}`), 'END_DATA', `END_SCAN  ${i + 1}`);
+  });
+  lines.push('END_SCAN_DATA');
+  return { name: 'profiles.mcc', mimeType: 'text/plain', buffer: Buffer.from(lines.join('\n')) };
+}
+
 test('глубинная доза: база, измерение в допуске и вне допуска, другие условия, замена базы', async () => {
   const { page, errors } = await openPage(browser);
   await page.addInitScript((j) => {
@@ -47,9 +63,9 @@ test('глубинная доза: база, измерение в допуск�
   await page.goto(`${server.url}/index.html#photons/depth`);
   await page.waitForSelector('#sc_beam');
   const norm = (xs) => xs.map((t) => t.replace(/\s+/g, ' ').trim());
-  assert.deepEqual(norm(await page.locator('#module-depth .beam-sheets a').allInnerTexts()), ['Одна энергия', 'Сеанс: все энергии', 'В пластинах', 'Глубинная доза']);
-  assert.equal(await page.locator('#module-depth .beam-sheets a[aria-current]').innerText(), 'Глубинная доза');
-  assert.match(await page.title(), /МВ фотоны — глубинная доза/);
+  assert.deepEqual(norm(await page.locator('#module-depth .beam-sheets a').allInnerTexts()), ['Одна энергия', 'Сеанс: все энергии', 'В пластинах', 'PDD и профили']);
+  assert.equal(await page.locator('#module-depth .beam-sheets a[aria-current]').innerText(), 'PDD и профили');
+  assert.match(await page.title(), /МВ фотоны — PDD и профили/);
   const root = page.locator('#depth-root');
   assert.match(await root.innerText(), /Базовой кривой у пучка ещё нет/);
 
@@ -128,5 +144,58 @@ test('глубинная доза: база, измерение в допуск�
   await page.setInputFiles('#sc_file', mcc([{ shift: 1.5, field: 10, ssd: 100, date: '10-Feb-2026' }], 'E'));
   await page.waitForSelector('#sc-result .plates-dose');
   assert.match(await page.locator('#sc-result .plates-dose').innerText(), /Изменение R50[\s\S]*\+1,5 мм[\s\S]*вне допуска · допуск ±1 мм \(TG-142\)/);
+  assert.deepEqual(errors, []);
+});
+
+test('профили: переключатель, база на ось, глубину и поле, OAF в допуске MPPG 8.b и вне TG-142, тренд', async () => {
+  const { page, errors } = await openPage(browser);
+  await page.addInitScript((j) => {
+    if (!sessionStorage.getItem('seeded')) {
+      localStorage.setItem('reference-dosimetry.journal.v1', JSON.stringify({ journal: j, base: j, fileName: 'журнал.json', dirty: false, savedAt: '', known: 0 }));
+      localStorage.setItem('reference-dosimetry.qualityTol', 'mppg8b');
+      sessionStorage.setItem('seeded', '1');
+    }
+  }, JOURNAL);
+  await page.goto(`${server.url}/index.html#photons/depth`);
+  await page.waitForSelector('#sc_beam');
+  const root = page.locator('#depth-root');
+  // файл только с профилями в режиме PDD — лист переключается на «Профили»
+  await page.setInputFiles('#sc_file', mccProfiles([{ axis: 'X', depth: 100, field: 10, date: '10-Jan-2026' }, { axis: 'Y', depth: 100, field: 10, date: '10-Jan-2026' }, { axis: 'X', depth: 100, field: 20, date: '10-Jan-2026' }]));
+  await page.waitForSelector('#sc_curve');
+  assert.ok(await page.isChecked('#sc_mode_profile'));
+  assert.match(await page.locator('#depth-status').innerText(), /только профили/);
+  const opts = await page.locator('#sc_curve option').allInnerTexts();
+  assert.equal(opts.length, 3);
+  assert.match(opts[0], /поперёк \(X\), глубина 10 см, поле 10×10 см/);
+  assert.match(await root.locator('.sc-params').innerText(), /Размер поля[\s\S]*10,0\d см[\s\S]*Симметрия/);
+  assert.equal(await root.locator('.sc-oaf tbody tr').count(), 4);
+  await page.click('button[data-dd="base"]');
+  await page.waitForSelector('.sc-bases');
+  // второй ключ: поле 20×20
+  await page.setInputFiles('#sc_file', mccProfiles([{ axis: 'X', depth: 100, field: 10, date: '10-Jan-2026' }, { axis: 'Y', depth: 100, field: 10, date: '10-Jan-2026' }, { axis: 'X', depth: 100, field: 20, date: '10-Jan-2026' }]));
+  await page.waitForSelector('#sc_curve');
+  await page.selectOption('#sc_curve', '2');
+  await page.click('button[data-dd="base"]');
+  await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('reference-dosimetry.journal.v1')).journal.machines[0].beams[0].scanBase.profiles).length === 2);
+  assert.equal(await root.locator('.sc-bases tbody tr').count(), 2);
+
+  // измерение с наклоном: OAF ≈ 1,2 % — в допуске MPPG 8.b (2 %), вне TG-142 (1 %)
+  await page.setInputFiles('#sc_file', mccProfiles([{ axis: 'X', depth: 100, field: 10, tilt: 0.0003, date: '10-Mar-2026' }]));
+  await page.waitForSelector('#sc-result .plates-dose');
+  assert.match(await root.locator('#sc-result .plates-dose').innerText(), /Наибольшее изменение OAF[\s\S]*1,2\d %[\s\S]*в допуске · допуск OAF ±2 % \(MPPG 8\.b\)/);
+  await page.click('button[data-dd="record"]');
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('reference-dosimetry.journal.v1')).journal.scanChecks.length === 1);
+  const j = await page.evaluate(() => JSON.parse(localStorage.getItem('reference-dosimetry.journal.v1')).journal);
+  assert.equal(j.scanChecks[0].kind, 'profile');
+  assert.equal(j.scanChecks[0].key, 'x@100@10x10');
+  assert.equal(j.scanChecks[0].curve, undefined);
+  assert.equal(await root.locator('#sc_key').inputValue(), 'x@100@10x10');
+  assert.equal(await root.locator('#sc-trend svg').count(), 1);
+  assert.equal(await root.locator('tr.st-out').count(), 0);
+  await page.selectOption('#sc_tol', 'tg142');
+  assert.equal(await root.locator('tr.st-out').count(), 1);
+  // режим PDD — своё содержимое, измерение профиля в его тренд не попадает
+  await page.check('#sc_mode_pdd');
+  assert.match(await root.innerText(), /Базовой кривой у пучка ещё нет/);
   assert.deepEqual(errors, []);
 });

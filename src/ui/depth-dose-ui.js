@@ -1,6 +1,7 @@
-// Лист «Глубинная доза» во вкладках «МВ фотоны» и «Электроны» (с 0.85.0): кривая глубинной дозы из файла сканера
-// (PTW MCC, Sun Nuclear SNCTXT и .sncxml, IBA ASC, Oncentra, два столбца CSV/TXT), одна базовая кривая на пучок и
-// параметры последующих измерений с трендом. Расчёт — core/depth-dose.js; разбор файлов — core/bd-import.js.
+// Лист «PDD и профили» во вкладках «МВ фотоны» и «Электроны» (с 0.85.0, профили — с 0.86.0): кривая глубинной дозы
+// или профиль из файла сканера (PTW MCC, Sun Nuclear SNCTXT и .sncxml, IBA ASC, Oncentra; два столбца CSV/TXT — только
+// PDD), одна базовая кривая на пучок (у профилей — на каждую пару «ось — глубина») и параметры последующих измерений
+// с трендом. Расчёт — core/depth-dose.js и core/scan-profile.js; разбор файлов — core/bd-import.js.
 // Базовая кривая хранится у пучка журнала, измерения — в журнале (j.scanChecks) параметрами; загруженный файл —
 // только в памяти страницы; черновик полей (свой у каждого вида пучков) — в этом браузере.
 import { L } from '../core/i18n.js';
@@ -9,6 +10,10 @@ import {
   BASE_REASONS, baseReasonText, pddCurves, curveLabel, fileDateIso, analyzeDepthCurve, curveConditions, compareWithBase,
   depthBaseOf, depthBaseHistory, setDepthBase, recordDepthCheck, removeDepthCheck, depthSeries, unpackCurve, readParams,
 } from '../core/depth-dose.js';
+import {
+  profileCurves, profileAxisText, parseProfileKey, analyzeProfile, profileBasesOf, profileBaseOf, profileBaseHistory, baseOafXs,
+  compareProfile, setProfileBase, recordProfileCheck, profileSeries, profileTolSet,
+} from '../core/scan-profile.js';
 import { QUALITY_TOLS, QUALITY_TOL_DEFAULT } from '../core/journal-quality.js';
 import { $, esc, fmt, fmtSigned, richText, today, armButton } from './common.js';
 import { makeCombo } from './widgets.js';
@@ -21,13 +26,13 @@ import { depthTip } from './depth-tips.js';
 const KEY = 'reference-dosimetry.depth';
 const QTOL_KEY = 'reference-dosimetry.qualityTol';
 const KINDS = ['photon', 'electron'];
-const DRAFT_DEFAULTS = { machineId: '', beamId: '', staff: '', notes: '', reason: '', quantity: '' };
+const DRAFT_DEFAULTS = { machineId: '', beamId: '', staff: '', notes: '', reason: '', quantity: '', mode: 'pdd', profKey: '' };
 const drafts = Object.fromEntries(KINDS.map((k) => [k, { ...DRAFT_DEFAULTS }]));
 let kind = 'photon';
 let draft = drafts[kind];
 let lastKind = 'photon';
 let statusEl = null;
-// загруженный файл: { name, parsed, list, index, date } — только в памяти страницы
+// загруженный файл: { name, parsed, list, index, date } — только в памяти страницы; list — кривые вида листа (PDD или профили)
 let loaded = null;
 let measDate = '';
 let replacing = false;
@@ -80,15 +85,37 @@ const cm = (v, d = 2) => (Number.isFinite(v) ? `${fmt(v, d)} ${L('см', 'cm')}`
 const pct = (v, d = 2) => (Number.isFinite(v) ? `${fmt(v, d)} %` : '—');
 const mm = (v) => (Number.isFinite(v) ? `${fmtSigned(Math.round(v * 10) / 10 + 0, 1)} ${L('мм', 'mm')}` : '—');
 const isElectron = () => kind === 'electron';
+const isProfile = () => draft.mode === 'profile';
+const mmAbs = (v, d = 1) => (Number.isFinite(v) ? `${fmt(v, d)} ${L('мм', 'mm')}` : '—');
+const dpct = (v, d = 2) => (Number.isFinite(v) ? `${fmtSigned(Math.round(v * 10 ** d) / 10 ** d + 0, d)} %` : '—');
+/** Ось, глубина и поле профиля одной строкой: «поперёк (X), глубина 10 см, поле 10×10 см». */
+const keyText = (key) => {
+  const { axis, depthMm, fieldCm, wedge, nth } = parseProfileKey(key);
+  const n = (v) => fmt(v, v % 1 ? 1 : 0);
+  return [
+    profileAxisText(axis),
+    `${L('глубина', 'depth')} ${Number.isFinite(depthMm) ? `${n(depthMm / 10)} ${L('см', 'cm')}` : '?'}`,
+    fieldCm ? `${L('поле', 'field')} ${n(fieldCm[0])}×${n(fieldCm[1])} ${L('см', 'cm')}` : L('поле не указано', 'field not given'),
+    wedge ? `${L('клин', 'wedge')} ${wedge}°` : '',
+    nth > 1 ? L(`${nth}-й такой в файле`, `no. ${nth} of these in the file`) : '',
+  ].filter(Boolean).join(', ');
+};
+const tolText = (tk) => {
+  const t = profileTolSet(tk);
+  return tk === 'tg142' ? L(`OAF ±${fmt(t.oafPct, 0)} %, неравномерность и симметрия ±${fmt(t.flatSymPct, 0)} % (TG-142)`, `OAF ±${fmt(t.oafPct, 0)}%, flatness and symmetry ±${fmt(t.flatSymPct, 0)}% (TG-142)`) : L(`OAF ±${fmt(t.oafPct, 0)} % (MPPG 8.b)`, `OAF ±${fmt(t.oafPct, 0)}% (MPPG 8.b)`);
+};
+/** Список кривых файла для вида листа. */
+const listFor = (parsed) => (isProfile() ? profileCurves(parsed, kind) : pddCurves(parsed, kind));
 
 /** Условия кривой одной строкой. */
-function conditionsText(c) {
+function conditionsText(c, { noField = false } = {}) {
   if (!c) return '—';
-  const f = c.fieldCm?.[0] != null ? `${fmt(c.fieldCm[0], 1)}×${fmt(c.fieldCm[1] ?? c.fieldCm[0], 1)} ${L('см', 'cm')}` : '';
+  const f = !noField && c.fieldCm?.[0] != null ? `${fmt(c.fieldCm[0], 1)}×${fmt(c.fieldCm[1] ?? c.fieldCm[0], 1)} ${L('см', 'cm')}` : '';
   return [
     c.ssdCm != null ? `${L('РИП', 'SSD')} ${fmt(c.ssdCm, 1)} ${L('см', 'cm')}` : '',
     f ? `${L('поле', 'field')} ${f}` : '',
     c.applicator ? `${L('аппликатор', 'applicator')} ${c.applicator}` : '',
+    c.wedge > 0 ? `${L('клин', 'wedge')} ${fmt(c.wedge, 0)}°` : '',
     c.detector,
     isElectron() && c.quantity ? (c.quantity === 'ionization' ? L('кривая ионизации', 'ionization curve') : L('кривая дозы', 'dose curve')) : '',
   ].filter(Boolean).join(', ') || '—';
@@ -116,11 +143,42 @@ function paramRows() {
   ];
 }
 
-function paramsTable(base, analyzed, cmp) {
-  const rows = paramRows();
+/** Строки параметров профиля (у БВФ — неплоскостность и наклон вместо неравномерности и симметрии IEC). */
+function profileRows() {
+  const slope = (v) => (Number.isFinite(v) ? `${fmt(v, 3)} %/${L('мм', 'mm')}` : '—');
+  return [
+    ['width', esc(L('Размер поля', 'Field size')), 'fieldWidthMm', (v) => cm(v / 10, 2), 'fieldWidthMm', mm],
+    ['centre', esc(L('Центр поля', 'Field centre')), 'centreMm', mm, 'centreMm', mm],
+    ['penumbra', esc(L('Полутень слева', 'Left penumbra')), 'penumbraLeftMm', (v) => mmAbs(v), 'penumbraLeftMm', mm],
+    ['penumbra', esc(L('Полутень справа', 'Right penumbra')), 'penumbraRightMm', (v) => mmAbs(v), 'penumbraRightMm', mm],
+    ['flatness', esc(L('Неравномерность', 'Flatness')), 'flatnessIec', (v) => pct(v), 'flatness', dpct],
+    ['symmetry', esc(L('Симметрия', 'Symmetry')), 'symmetryIec', (v) => pct(v), 'symmetry', dpct],
+    ['unflatness', esc(L('Неплоскостность', 'Unflatness')), 'unflatness', (v) => (Number.isFinite(v) ? fmt(v, 3) : '—'), 'unflatness', (v) => (Number.isFinite(v) ? fmtSigned(Math.round(v * 1000) / 1000 + 0, 3) : '—')],
+    ['slope', esc(L('Наклон слева', 'Left slope')), 'slopeLeftPctPerMm', slope, '', null],
+    ['slope', esc(L('Наклон справа', 'Right slope')), 'slopeRightPctPerMm', slope, '', null],
+  ];
+}
+
+/** Внеосевые отношения в точках MPPG 8.b: база, новый профиль и изменение (вне допуска — выделено). */
+function oafTable(base, analyzed, cmp) {
+  const ap = analyzed?.params?.oaf ?? [];
+  if (!ap.length) return '';
+  const bo = new Map((base?.params?.oaf ?? []).map(([x, v]) => [x, v]));
+  const tol = cmp?.tols?.oafPct ?? NaN;
+  const rows = ap
+    .map(([x, v], i) => {
+      const dv = cmp?.oafDevs?.[i];
+      const out = Number.isFinite(dv) && Number.isFinite(tol) && Math.abs(dv) > tol + 1e-9;
+      return `<tr class="${out ? 'st-out' : ''}"><td class="v">${esc(fmtSigned(x / 10, 2))} ${esc(L('см', 'cm'))}</td>${base ? `<td class="v">${esc(pct(bo.get(x)))}</td>` : ''}<td class="v">${esc(pct(v))}</td>${base ? `<td class="v">${esc(dpct(dv))}</td>` : ''}</tr>`;
+    })
+    .join('');
+  return `<div class="table-wrap"><table class="factors sc-oaf"><thead><tr><th class="v"><span${depthTip('oaf')}>${esc(L('Точка OAF', 'OAF point'))}</span></th>${base ? `<th class="v">${esc(L('База', 'Baseline'))}</th>` : ''}<th class="v">${esc(L('Новый профиль', 'New profile'))}</th>${base ? `<th class="v">${esc(L('Изменение', 'Change'))}</th>` : ''}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+function paramsTable(base, analyzed, cmp, rows = paramRows(), newHead = L('Новая кривая', 'New curve')) {
   const bp = base ? readParams(base.params) : null;
   const ap = analyzed?.params ?? null;
-  const head = `<tr><th>${esc(L('Параметр', 'Parameter'))}</th>${bp ? `<th class="v">${esc(L('База', 'Baseline'))}<br><small>${esc(fmtDate(base.date))}</small></th>` : ''}${ap ? `<th class="v">${esc(L('Новая кривая', 'New curve'))}</th>` : ''}${bp && ap ? `<th class="v">${esc(L('Разность', 'Difference'))}</th>` : ''}</tr>`;
+  const head = `<tr><th>${esc(L('Параметр', 'Parameter'))}</th>${bp ? `<th class="v">${esc(L('База', 'Baseline'))}<br><small>${esc(fmtDate(base.date))}</small></th>` : ''}${ap ? `<th class="v">${esc(newHead)}</th>` : ''}${bp && ap ? `<th class="v">${esc(L('Разность', 'Difference'))}</th>` : ''}</tr>`;
   const body = rows
     .filter(([, , key]) => (bp && Number.isFinite(bp[key])) || (ap && Number.isFinite(ap[key])))
     .map(([tip, name, key, f, dk, df]) => `<tr><td><span${depthTip(tip)}>${name}</span></td>${bp ? `<td class="v">${esc(f(bp[key]))}</td>` : ''}${ap ? `<td class="v">${esc(f(ap[key]))}</td>` : ''}${bp && ap ? `<td class="v">${dk && df ? esc(df(cmp?.diffs?.[dk])) : ''}</td>` : ''}</tr>`)
@@ -130,6 +188,12 @@ function paramsTable(base, analyzed, cmp) {
 
 // ------------------------------------------------------------ разметка
 function introHtml() {
+  if (isProfile()) {
+    return `<p class="sub-hint sc-intro">${esc(L(
+      'Профиль пучка из файла сканера. У пучка хранится один базовый профиль на каждое сочетание оси, глубины и размера поля (его можно заменить так же, как базовую PDD); последующие измерения хранятся параметрами — размер поля, центр, полутень, неравномерность и симметрия (у БВФ — неплоскостность и наклон), внеосевые отношения OAF в точках MPPG 8.b — с изменением от базы и трендом. Файл обрабатывается в браузере и никуда не передаётся.',
+      'A beam profile from a scanner file. The beam keeps one baseline profile for each combination of axis, depth and field size (it can be replaced the same way as the baseline PDD); later measurements are kept as parameters (field size, centre, penumbra, flatness and symmetry, or unflatness and slope for FFF, off-axis ratios OAF at the MPPG 8.b points) with the change from the baseline and a trend. The file is processed in the browser and is not sent anywhere.',
+    ))}</p>`;
+  }
   return `<p class="sub-hint sc-intro">${esc(L(
     'Кривая глубинной дозы из файла сканера. У пучка хранится одна базовая кривая (её можно заменить: перестройка энергии, ремонт или изменение ускорителя, новая модель пучка в системе планирования); последующие измерения хранятся параметрами — d_max, PDD(10), PDD20,10 у фотонов, R50 у электронов — с изменением от базы и трендом. Файл обрабатывается в браузере и никуда не передаётся.',
     'A depth-dose curve from a scanner file. The beam keeps one baseline curve (it can be replaced: energy retuning, repair or change of the accelerator, a new beam model in the planning system); later measurements are kept as parameters (d_max, PDD(10), PDD20,10 for photons, R50 for electrons) with the change from the baseline and a trend. The file is processed in the browser and is not sent anywhere.',
@@ -143,10 +207,40 @@ function beamCardHtml(c) {
     <div class="grid">
       <div class="field"><label for="sc_machine">${esc(L('Аппарат', 'Machine'))}</label><select id="sc_machine">${machineOpts}</select></div>
       <div class="field"><label for="sc_beam">${esc(L('Энергия', 'Energy'))}</label><select id="sc_beam">${beamOpts}</select></div>
+      <div class="field"><span class="label" id="sc-mode-label">${esc(L('Кривые', 'Curves'))}</span>
+        <div class="segmented" role="radiogroup" aria-labelledby="sc-mode-label">
+          <label><input type="radio" name="sc_mode" id="sc_mode_pdd" value="pdd"${isProfile() ? '' : ' checked'}><span>PDD</span></label>
+          <label><input type="radio" name="sc_mode" id="sc_mode_profile" value="profile"${isProfile() ? ' checked' : ''}><span>${esc(L('Профили', 'Profiles'))}</span></label>
+        </div></div>
     </div></section>`;
 }
 
+function profileBaseCardHtml(j, c) {
+  const bases = Object.values(profileBasesOf(j, c.beam.id)).sort((a, b) => String(a.axis).localeCompare(String(b.axis)) || a.depthMm - b.depthMm);
+  const hist = profileBaseHistory(j, c.beam.id);
+  const shape = (p) => (p.fff ? `${L('неплоскостность', 'unflatness')} ${fmt(p.unflatness, 3)}` : Number.isFinite(p.flatnessIec) ? `${pct(p.flatnessIec)} / ${pct(p.symmetryIec)}` : '—');
+  const histHtml = hist.length
+    ? `<details class="sc-hist"><summary>${esc(L(`Прежние базовые профили: ${hist.length}`, `Previous baseline profiles: ${hist.length}`))}</summary><div class="table-wrap"><table class="factors"><thead><tr><th>${esc(L('Ось, глубина и поле', 'Axis, depth and field'))}</th><th>${esc(L('Измерен', 'Measured'))}</th><th>${esc(L('Причина', 'Reason'))}</th><th>${esc(L('Заменён', 'Replaced'))}</th><th class="v">${esc(L('Размер поля', 'Field size'))}</th></tr></thead><tbody>${hist
+        .map((h) => `<tr><td>${esc(keyText(h.key))}</td><td>${esc(fmtDate(h.date))}</td><td>${esc(baseReasonText(h.reason))}</td><td>${esc(fmtDate(String(h.replacedAt ?? '').slice(0, 10)))} · ${esc(baseReasonText(h.replacedBy))}</td><td class="v">${esc(cm(readParams(h.params).fieldWidthMm / 10, 2))}</td></tr>`)
+        .join('')}</tbody></table></div><p class="sub-hint">${esc(L('Прежние базы хранятся только параметрами, без кривых.', 'Previous baselines are kept as parameters only, without curves.'))}</p></details>`
+    : '';
+  const title = `<h2><span class="step-no">2</span> ${esc(L('Базовые профили', 'Baseline profiles'))}</h2>`;
+  if (!bases.length) {
+    return `<section class="start-card plates-card">${title}
+      <p class="start-note">${esc(L('Базовых профилей у пучка ещё нет: загрузите файл ниже, выберите профиль и нажмите «Сделать базовым». База своя для каждой оси (поперёк, вдоль, диагональ), глубины и размера поля; обычно это профили приёмки или ввода в работу.', 'The beam has no baseline profiles yet: load a file below, pick a profile and press “Make it the baseline”. Each axis (crossline, inline, diagonal), depth and field size has its own baseline; usually these are the acceptance or commissioning profiles.'))}</p>${histHtml}</section>`;
+  }
+  return `<section class="start-card plates-card">${title}
+    <div class="table-wrap"><table class="factors sc-bases"><thead><tr><th>${esc(L('Ось, глубина и поле', 'Axis, depth and field'))}</th><th>${esc(L('Измерен', 'Measured'))}</th><th>${esc(L('Причина', 'Reason'))}</th><th class="v"><span${depthTip('width')}>${esc(L('Размер поля', 'Field size'))}</span></th><th class="v"><span${depthTip('flatness')}>${esc(L('Неравномерность / симметрия', 'Flatness / symmetry'))}</span></th><th>${esc(L('Условия', 'Conditions'))}</th></tr></thead><tbody>${bases
+      .map((b) => {
+        const p = readParams(b.params);
+        return `<tr><td>${esc(keyText(b.key))}</td><td>${esc(fmtDate(b.date))}</td><td>${esc(baseReasonText(b.reason))}</td><td class="v">${esc(cm(p.fieldWidthMm / 10, 2))}</td><td class="v">${esc(shape(p))}</td><td>${esc(conditionsText(b.conditions, { noField: true }))}${b.file ? ` · «${esc(b.file)}»` : ''}</td></tr>`;
+      })
+      .join('')}</tbody></table></div>
+    ${histHtml}</section>`;
+}
+
 function baseCardHtml(j, c) {
+  if (isProfile()) return profileBaseCardHtml(j, c);
   const base = depthBaseOf(j, c.beam.id);
   const hist = depthBaseHistory(j, c.beam.id);
   const histHtml = hist.length
@@ -169,17 +263,24 @@ function baseCardHtml(j, c) {
 }
 
 function fileCardHtml(j, c) {
-  const base = depthBaseOf(j, c.beam.id);
+  const prof = isProfile();
   const list = loaded?.list ?? [];
+  const curItem = list[loaded?.index ?? 0];
+  const base = prof ? (curItem ? profileBaseOf(j, c.beam.id, curItem.key) : null) : depthBaseOf(j, c.beam.id);
+  // у профиля поле — в ключе: в описании кривой его не повторять
+  const itemText = (x) => (prof ? `${keyText(x.key)} — ${curveLabel({ ...x.curve, meta: { ...x.curve.meta, fieldCm: null } })}` : curveLabel(x.curve));
   const pick = list.length > 1
-    ? `<div class="field span-2"><label for="sc_curve">${esc(L('Кривая из файла', 'Curve from the file'))}</label><select id="sc_curve">${list.map((x, i) => opt(String(i), `${i + 1}. ${curveLabel(x.curve)}${x.other ? ` — ${L('другой вид излучения', 'other radiation type')}` : ''}`, String(loaded.index))).join('')}</select></div>`
+    ? `<div class="field span-2"><label for="sc_curve">${esc(prof ? L('Профиль из файла', 'Profile from the file') : L('Кривая из файла', 'Curve from the file'))}</label><select id="sc_curve">${list.map((x, i) => opt(String(i), `${i + 1}. ${itemText(x)}${x.other ? ` — ${L('другой вид излучения', 'other radiation type')}` : ''}`, String(loaded.index))).join('')}</select></div>`
     : '';
-  const cur = list[loaded?.index ?? 0]?.curve;
-  const qSel = isElectron() && cur
+  const cur = curItem?.curve;
+  const qSel = !prof && isElectron() && cur
     ? `<div class="field"><label for="sc_quantity">${esc(L('Величина кривой', 'Curve quantity'))}</label><select id="sc_quantity">${opt('dose', L('доза', 'dose'), draft.quantity || cur.meta?.quantity || 'dose')}${opt('ionization', L('ионизация (камера без пересчёта)', 'ionization (chamber, not converted)'), draft.quantity || cur.meta?.quantity || 'dose')}</select></div>`
     : '';
+  const one = list.length === 1 && prof ? ` (${keyText(list[0].key)})` : '';
   const fileLine = loaded
-    ? `<p class="sub-hint">${esc(L('Файл', 'File'))} «${esc(loaded.name)}»: ${esc(L(`кривых PDD — ${list.length}`, `PDD curves: ${list.length}`))}${loaded.date ? `; ${esc(L('дата в файле', 'date in the file'))} ${esc(fmtDate(loaded.date))}` : ''}.</p>`
+    ? list.length
+      ? `<p class="sub-hint">${esc(L('Файл', 'File'))} «${esc(loaded.name)}»: ${esc(prof ? L(`профилей — ${list.length}`, `profiles: ${list.length}`) : L(`кривых PDD — ${list.length}`, `PDD curves: ${list.length}`))}${esc(one)}${loaded.date ? `; ${esc(L('дата в файле', 'date in the file'))} ${esc(fmtDate(loaded.date))}` : ''}.</p>`
+      : `<p class="jlink-st warn">${esc(prof ? L(`В файле «${loaded.name}» нет профилей с осью и глубиной.`, `The file “${loaded.name}” has no profiles with an axis and depth.`) : L(`В файле «${loaded.name}» нет кривых глубинной дозы (PDD).`, `The file “${loaded.name}” has no depth-dose (PDD) curves.`))}</p>`
     : '';
   const fields = loaded && list.length
     ? `<div class="grid">${pick}${qSel}
@@ -194,25 +295,75 @@ function fileCardHtml(j, c) {
     : '';
   return `<section class="start-card plates-card"><h2><span class="step-no">3</span> ${esc(L('Новое измерение', 'New measurement'))}</h2>
     <div class="actions sc-file"><button type="button"${loaded ? '' : ' class="primary"'} data-dd="file">${esc(loaded ? L('Другой файл…', 'Another file…') : L('Загрузить файл сканера…', 'Load a scanner file…'))}</button><input type="file" id="sc_file" accept=".mcc,.txt,.snctxt,.sncxml,.xml,.asc,.csv,.tsv,.dat" hidden>${loaded ? `<button type="button" data-dd="clear">${esc(L('Убрать файл', 'Remove the file'))}</button>` : ''}</div>
-    <p class="sub-hint">${esc(L('Форматы: PTW MCC (BEAMSCAN, MEPHYSTO), Sun Nuclear SNCTXT и XML (.sncxml), IBA ASCII (.asc), Oncentra, два столбца «глубина значение» (CSV или TXT, глубина в мм). Из файла берутся кривые PDD; при нескольких — выберите нужную.', 'Formats: PTW MCC (BEAMSCAN, MEPHYSTO), Sun Nuclear SNCTXT and XML (.sncxml), IBA ASCII (.asc), Oncentra, two columns “depth value” (CSV or TXT, depth in mm). PDD curves are taken from the file; if there are several, pick one.'))}</p>
+    <p class="sub-hint">${esc(prof
+      ? L('Форматы: PTW MCC (BEAMSCAN, MEPHYSTO), Sun Nuclear SNCTXT и XML (.sncxml), IBA ASCII (.asc), Oncentra — в них записаны ось и глубина профиля. Из файла берутся профили поперёк, вдоль и по диагонали; при нескольких — выберите нужный. Положение фантома и детектор — как у базы: оси берутся как в файле.', 'Formats: PTW MCC (BEAMSCAN, MEPHYSTO), Sun Nuclear SNCTXT and XML (.sncxml), IBA ASCII (.asc), Oncentra: they record the profile axis and depth. Crossline, inline and diagonal profiles are taken from the file; if there are several, pick one. Phantom setup and detector as for the baseline: the axes are taken as in the file.')
+      : L('Форматы: PTW MCC (BEAMSCAN, MEPHYSTO), Sun Nuclear SNCTXT и XML (.sncxml), IBA ASCII (.asc), Oncentra, два столбца «глубина значение» (CSV или TXT, глубина в мм). Из файла берутся кривые PDD; при нескольких — выберите нужную.', 'Formats: PTW MCC (BEAMSCAN, MEPHYSTO), Sun Nuclear SNCTXT and XML (.sncxml), IBA ASCII (.asc), Oncentra, two columns “depth value” (CSV or TXT, depth in mm). PDD curves are taken from the file; if there are several, pick one.'))}</p>
     ${fileLine}${fields}</section>`;
 }
 
 function actionsHtml(base) {
+  const prof = isProfile();
   const reasonSel = (cur) => `<select id="sc_reason" aria-label="${esc(L('Причина', 'Reason'))}">${opt('', L('— причина замены —', '— reason for replacing —'), cur)}${Object.keys(BASE_REASONS).filter((k) => k !== 'commissioning').map((k) => opt(k, baseReasonText(k), cur)).join('')}</select>`;
   if (!base) {
-    return `<div class="actions"><button type="button" class="primary" data-dd="base">${esc(L('Сделать базовой', 'Make it the baseline'))}</button></div>
-      <p class="start-note">${esc(L('Базовая кривая хранится в журнале целиком (нормированной на максимум); с ней сравниваются все следующие измерения.', 'The baseline curve is kept in the journal in full (normalized to the maximum); all later measurements are compared with it.'))}</p>`;
+    return `<div class="actions"><button type="button" class="primary" data-dd="base">${esc(prof ? L('Сделать базовым', 'Make it the baseline') : L('Сделать базовой', 'Make it the baseline'))}</button></div>
+      <p class="start-note">${esc(prof
+        ? L('Базовый профиль хранится в журнале целиком (нормированным на значение на оси); с ним сравниваются следующие измерения этой оси, глубины и поля.', 'The baseline profile is kept in the journal in full (normalized to the axis value); later measurements of this axis, depth and field are compared with it.')
+        : L('Базовая кривая хранится в журнале целиком (нормированной на максимум); с ней сравниваются все следующие измерения.', 'The baseline curve is kept in the journal in full (normalized to the maximum); all later measurements are compared with it.'))}</p>`;
   }
   if (replacing) {
-    return `<div class="sc-replace"><p>${esc(L('Эта кривая станет базовой; прежняя база останется в истории пучка параметрами, без кривой. Измерения, уже записанные с прежней базой, не пересчитываются.', 'This curve becomes the baseline; the previous baseline stays in the beam history as parameters, without the curve. Measurements already recorded against the previous baseline are not recalculated.'))}</p>
-      <div class="actions">${reasonSel(draft.reason)}<button type="button" class="primary" data-dd="base">${esc(L('Заменить базовую', 'Replace the baseline'))}</button><button type="button" data-dd="cancel">${esc(L('Отмена', 'Cancel'))}</button></div></div>`;
+    return `<div class="sc-replace"><p>${esc(prof
+      ? L('Этот профиль станет базовым для своей оси, глубины и поля; прежний останется в истории пучка параметрами, без кривой. Измерения, уже записанные с прежней базой, не пересчитываются.', 'This profile becomes the baseline for its axis, depth and field; the previous one stays in the beam history as parameters, without the curve. Measurements already recorded against the previous baseline are not recalculated.')
+      : L('Эта кривая станет базовой; прежняя база останется в истории пучка параметрами, без кривой. Измерения, уже записанные с прежней базой, не пересчитываются.', 'This curve becomes the baseline; the previous baseline stays in the beam history as parameters, without the curve. Measurements already recorded against the previous baseline are not recalculated.'))}</p>
+      <div class="actions">${reasonSel(draft.reason)}<button type="button" class="primary" data-dd="base">${esc(prof ? L('Заменить базовый', 'Replace the baseline') : L('Заменить базовую', 'Replace the baseline'))}</button><button type="button" data-dd="cancel">${esc(L('Отмена', 'Cancel'))}</button></div></div>`;
   }
-  return `<div class="actions"><button type="button" class="primary" data-dd="record">${esc(L('Записать в журнал', 'Record to journal'))}</button><button type="button" data-dd="replace">${esc(L('Заменить базовую этой кривой…', 'Replace the baseline with this curve…'))}</button></div>
-    <p class="start-note">${esc(L('В журнал записываются параметры и сравнение с базой, кривая не хранится. Та же дата того же пучка заменяется.', 'The parameters and the comparison with the baseline are recorded; the curve is not kept. The same date of the same beam is replaced.'))}</p>`;
+  return `<div class="actions"><button type="button" class="primary" data-dd="record">${esc(L('Записать в журнал', 'Record to journal'))}</button><button type="button" data-dd="replace">${esc(prof ? L('Заменить базовый этим профилем…', 'Replace the baseline with this profile…') : L('Заменить базовую этой кривой…', 'Replace the baseline with this curve…'))}</button></div>
+    <p class="start-note">${esc(prof
+      ? L('В журнал записываются параметры и сравнение с базой, профиль не хранится. Та же дата того же пучка, оси, глубины и поля заменяется.', 'The parameters and the comparison with the baseline are recorded; the profile is not kept. The same date of the same beam, axis, depth and field is replaced.')
+      : L('В журнал записываются параметры и сравнение с базой, кривая не хранится. Та же дата того же пучка заменяется.', 'The parameters and the comparison with the baseline are recorded; the curve is not kept. The same date of the same beam is replaced.'))}</p>`;
+}
+
+/** Ключи профилей пучка (базы, прежние базы, измерения) и выбранный для тренда. */
+function profileKeys(j, c) {
+  const keys = new Set([
+    ...Object.keys(profileBasesOf(j, c.beam.id)),
+    ...profileBaseHistory(j, c.beam.id).map((h) => h.key),
+    ...(j.scanChecks ?? []).filter((x) => x.kind === 'profile' && x.beamId === c.beam.id).map((x) => x.key),
+  ].filter(Boolean));
+  const list = [...keys].sort((a, b) => {
+    const pa = parseProfileKey(a);
+    const pb = parseProfileKey(b);
+    return String(pa.axis).localeCompare(String(pb.axis)) || pa.depthMm - pb.depthMm;
+  });
+  return { list, key: list.includes(draft.profKey) ? draft.profKey : list[0] ?? '' };
+}
+
+function profileHistoryHtml(j, c) {
+  const tk = tolKey();
+  const { list, key } = profileKeys(j, c);
+  const tolSel = `<div class="field sc-tol"><label for="sc_tol"><span${depthTip('proftol')}>${esc(L('Допуски', 'Tolerances'))}</span></label><select id="sc_tol">${opt('mppg8b', 'AAPM MPPG 8.b', tk)}${opt('tg142', 'AAPM TG-142', tk)}</select></div>`;
+  const keySel = list.length ? `<div class="field span-2"><label for="sc_key">${esc(L('Ось, глубина и поле', 'Axis, depth and field'))}</label><select id="sc_key">${list.map((k) => opt(k, keyText(k), key)).join('')}</select></div>` : '';
+  const s = key ? profileSeries(j, c.beam.id, key, { tolKey: tk }) : null;
+  const recs = (j.scanChecks ?? []).filter((x) => x.kind === 'profile' && x.beamId === c.beam.id && x.key === key).slice().reverse();
+  const table = recs.length
+    ? `<div class="table-wrap"><table class="factors"><thead><tr><th>${esc(L('Дата', 'Date'))}</th><th class="v"><span${depthTip('width')}>${esc(L('Размер поля', 'Field size'))}</span></th><th class="v"><span${depthTip('flatness')}>${esc(L('Неравном.', 'Flatness'))}</span></th><th class="v"><span${depthTip('symmetry')}>${esc(L('Симметрия', 'Symmetry'))}</span></th><th class="v"><span${depthTip('oaf')}>${esc(L('OAF от базы', 'OAF from baseline'))}</span></th><th class="v"><span${depthTip('dd')}>DD, %</span></th><th class="v"><span class="nocase"${depthTip('dd')}>γ 1 %/1 ${esc(L('мм', 'mm'))}</span></th><th>${esc(L('Условия', 'Conditions'))}</th><th>${esc(L('Сотрудники', 'Staff'))}</th><th></th></tr></thead><tbody>${recs
+        .map((r) => {
+          const p = readParams(r.params);
+          const cmp = readParams(r.compare);
+          const st = s?.points.find((x) => x.recordId === r.id)?.status;
+          const flat = p.fff ? `${L('БВФ', 'FFF')} ${fmt(p.unflatness, 3)}` : pct(p.flatnessIec);
+          return `<tr class="${st === 'out' ? 'st-out' : ''}"><td>${esc(fmtDate(r.date))}</td><td class="v">${esc(cm(p.fieldWidthMm / 10, 2))}</td><td class="v">${esc(flat)}</td><td class="v">${esc(p.fff ? '—' : pct(p.symmetryIec))}</td><td class="v">${esc(dpct(cmp.oafMaxPct))}</td><td class="v">${esc(Number.isFinite(cmp.ddMaxPct) ? fmt(cmp.ddMaxPct, 2) : '—')}</td><td class="v">${esc(Number.isFinite(cmp.gamma11Pct) ? `${fmt(cmp.gamma11Pct, 1)} %` : '—')}</td><td>${r.compare?.sameConditions ? esc(L('как у базы', 'as baseline')) : `<span class="jlink-st warn">${esc(L('другие — в тренд не входит', 'different: not in the trend'))}</span>`}</td><td>${esc(r.staff || '')}</td><td><button type="button" class="link-btn danger" data-dd-del="${esc(r.id)}">${esc(L('Удалить', 'Delete'))}</button></td></tr>`;
+        })
+        .join('')}</tbody></table></div>`
+    : `<p class="sub-hint">${esc(key ? L('Измерений этого профиля пока нет.', 'No measurements of this profile yet.') : L('Профилей этого пучка пока нет.', 'No profiles of this beam yet.'))}</p>`;
+  return `<section class="start-card plates-card"><h2><span class="step-no">4</span> ${esc(L('Тренд и измерения профиля', 'Trend and measurements of the profile'))}</h2>
+    <div class="grid">${keySel}${tolSel}</div>
+    <div class="chart-box" id="sc-trend"></div>
+    <div class="chart-legend" id="sc-trend-legend"></div>
+    ${table}</section>`;
 }
 
 function historyCardHtml(j, c) {
+  if (isProfile()) return profileHistoryHtml(j, c);
   const tk = tolKey();
   const recs = (j.scanChecks ?? []).filter((x) => x.kind === 'pdd' && x.beamId === c.beam.id).slice().reverse();
   const tolSel = `<div class="field sc-tol"><label for="sc_tol"><span${depthTip('tolset')}>${esc(L('Допуски', 'Tolerances'))}</span></label><select id="sc_tol">${opt('mppg8b', 'AAPM MPPG 8.b', tk)}${opt('tg142', 'AAPM TG-142', tk)}</select></div>`;
@@ -236,7 +387,7 @@ function historyCardHtml(j, c) {
 }
 
 function emptyHtml() {
-  return `<section class="start-card plates-card"><h2>${esc(L('Глубинная доза', 'Depth dose'))}</h2>
+  return `<section class="start-card plates-card"><h2>${esc(L('PDD и профили', 'PDD and profiles'))}</h2>
     <p class="start-when">${esc(isElectron() ? L('Нужны аппарат и его пучки электронов в журнале отделения.', 'A machine and its electron beams are needed in the department journal.') : L('Нужны аппарат и его пучки фотонов в журнале отделения.', 'A machine and its photon beams are needed in the department journal.'))}</p>
     <div class="start-row"><a class="start-go" href="#equipment" data-goto="equipment"><span>${esc(L('Оборудование', 'Equipment'))}</span><small>${esc(L('аппараты и пучки, камеры, электрометры', 'machines and beams, chambers, electrometers'))}</small></a></div></section>`;
 }
@@ -245,6 +396,15 @@ function emptyHtml() {
 function analyzedNow() {
   if (!loaded?.list?.length) return null;
   const item = loaded.list[loaded.index] ?? loaded.list[0];
+  if (isProfile()) {
+    // точки OAF — по базе той же оси и глубины, чтобы сравнивать в тех же положениях
+    const j = getJournal();
+    const beam = current(j).beam;
+    const base = beam ? profileBaseOf(j, beam.id, item.key) : null;
+    const a = analyzeProfile(item.curve, { fff: !isElectron() && !!beam?.form?.meta_fff, oafXs: base ? baseOafXs(base) : null, key: item.key });
+    if (a.error) return { error: a.error, item };
+    return { ...a, item, conditions: { ...curveConditions(item.curve), fff: !!a.params.fff } };
+  }
   const quantity = isElectron() ? draft.quantity || item.curve.meta?.quantity || 'dose' : '';
   // БВФ — по файлу или по признаку пучка журнала
   const beam = current(getJournal()).beam;
@@ -253,10 +413,36 @@ function analyzedNow() {
   return { ...a, item, conditions: { ...curveConditions(item.curve, a.quantity), fff: !!a.params.fff } };
 }
 
+function renderProfileResult(j, c, out, a) {
+  const base = profileBaseOf(j, c.beam.id, a.key);
+  const tk = tolKey();
+  const cmp = base ? compareProfile(base, a, a.conditions, { tolKey: tk }) : null;
+  const head = cmp && Number.isFinite(cmp.oafMaxPct)
+    ? `<div class="plates-dose"><span${depthTip('oaf')}>${esc(L('Наибольшее изменение OAF от базового профиля', 'Largest OAF change from the baseline profile'))}</span>
+        <b>${esc(dpct(cmp.oafMaxPct))}</b>
+        <span class="chip ${cmp.sameConditions ? (cmp.status === 'out' ? 'out' : 'ok') : 'warn'}">${esc(cmp.sameConditions ? (cmp.status === 'out' ? L('вне допуска', 'out of tolerance') : L('в допуске', 'within tolerance')) : L('условия не как у базы', 'conditions differ from the baseline'))} · ${esc(L('допуск', 'tolerance'))} ${esc(tolText(tk))}</span></div>
+      <p class="sub-hint">${Number.isFinite(cmp.ddMaxPct) ? `<span${depthTip('dd')}>${esc(L(`Справочно: наибольшая разность профилей DD = ${fmt(cmp.ddMaxPct, 2)} % значения на оси; γ 1 %/1 мм — ${fmt(cmp.gamma11Pct, 1)} % точек`, `For reference: largest profile difference DD = ${fmt(cmp.ddMaxPct, 2)}% of the axis value; γ 1%/1 mm: ${fmt(cmp.gamma11Pct, 1)}% of points`))}</span>.` : ''}</p>`
+    : base
+      ? ''
+      : `<p class="start-note">${esc(L(`Для «${keyText(a.key)}» базового профиля у пучка ещё нет: этот профиль можно сделать базовым.`, `The beam has no baseline profile for “${keyText(a.key)}” yet: this profile can be made the baseline.`))}</p>`;
+  const cond = `<p class="sub-hint">${esc(L('Условия профиля', 'Profile conditions'))}: ${esc(keyText(a.key))}, ${esc(conditionsText(a.conditions, { noField: true }))}${base ? `; ${esc(L('у базы', 'baseline'))}: ${esc(conditionsText(base.conditions, { noField: true }))}` : ''}.</p>`;
+  const warns = [
+    ...(a.item.curve.warnings ?? []).map((t) => ({ level: 'info', text: t })),
+    ...a.messages,
+    ...(a.item.other ? [{ level: 'warn', text: isElectron() ? L('В файле этот профиль записан как фотоны, а пучок — электроны.', 'The file records this profile as photons, but the beam is electrons.') : L('В файле этот профиль записан как электроны, а пучок — фотоны.', 'The file records this profile as electrons, but the beam is photons.') }] : []),
+    ...(cmp && !cmp.sameConditions ? [{ level: 'warn', text: L('РИП, поле, аппликатор или клин не совпадают с базовым профилем: сравнение справочное, в тренд измерение не войдёт.', 'SSD, field, applicator or wedge differ from the baseline profile: the comparison is for reference only, the measurement will not enter the trend.') }] : []),
+    ...(base && a.params.fff !== !!base.params?.fff ? [{ level: 'warn', text: L('Признак БВФ у профиля и у базы разный — параметры формы не сравнимы.', 'The FFF flag of the profile and of the baseline differ: the shape parameters are not comparable.') }] : []),
+  ];
+  const bR = base ? { ...base, params: readParams(base.params) } : null;
+  out.innerHTML = `${head}${cond}${paramsTable(base, a, cmp, profileRows(), L('Новый профиль', 'New profile'))}${oafTable(bR, a, cmp)}${warns.map((w) => `<p class="jlink-st ${w.level === 'warn' ? 'warn' : 'none'}">${esc(w.text)}</p>`).join('')}`;
+  drawCurves(base, a);
+}
+
 function renderResult(j, c) {
   const out = $('#sc-result');
   if (!out) return;
   const a = analyzedNow();
+  if (a && !a.error && isProfile()) return renderProfileResult(j, c, out, a);
   const base = depthBaseOf(j, c.beam.id);
   if (!a || a.error) {
     out.innerHTML = a?.error ? `<p class="jlink-st warn">${esc(a.error)}</p>` : '';
@@ -278,7 +464,7 @@ function renderResult(j, c) {
     ...(a.item.curve.warnings ?? []).map((t) => ({ level: 'info', text: t })),
     ...a.messages,
     ...(a.item.other ? [{ level: 'warn', text: isElectron() ? L('В файле эта кривая записана как фотоны, а пучок — электроны.', 'The file records this curve as photons, but the beam is electrons.') : L('В файле эта кривая записана как электроны, а пучок — фотоны.', 'The file records this curve as electrons, but the beam is photons.') }] : []),
-    ...(cmp && !cmp.sameConditions ? [{ level: 'warn', text: L('РИП, поле или аппликатор не совпадают с базовой кривой: сравнение справочное, в тренд измерение не войдёт.', 'SSD, field or applicator differ from the baseline curve: the comparison is for reference only, the measurement will not enter the trend.') }] : []),
+    ...(cmp && !cmp.sameConditions ? [{ level: 'warn', text: L('РИП, поле, аппликатор или клин не совпадают с базовой кривой: сравнение справочное, в тренд измерение не войдёт.', 'SSD, field, applicator or wedge differ from the baseline curve: the comparison is for reference only, the measurement will not enter the trend.') }] : []),
   ];
   out.innerHTML = `${head}${cond}${paramsTable(base, a, cmp)}${warns.map((w) => `<p class="jlink-st ${w.level === 'warn' ? 'warn' : 'none'}">${esc(w.text)}</p>`).join('')}`;
   drawCurves(base, a);
@@ -289,10 +475,11 @@ function drawCurves(base, a) {
   if (!box) return;
   const ref = base ? unpackCurve(base.curve) : [];
   const toCm = (pts) => pts.map((p) => ({ x: p.x / 10, y: p.y }));
+  const prof = isProfile();
   scatterChart(box, {
-    label: L('Кривая глубинной дозы: база и новая', 'Depth-dose curve: baseline and new'),
-    xLabel: L('Глубина, см', 'Depth, cm'),
-    yLabel: L('Доза, % максимума', 'Dose, % of maximum'),
+    label: prof ? L('Профиль: база и новый', 'Profile: baseline and new') : L('Кривая глубинной дозы: база и новая', 'Depth-dose curve: baseline and new'),
+    xLabel: prof ? L('Расстояние от оси, см', 'Distance from the axis, cm') : L('Глубина, см', 'Depth, cm'),
+    yLabel: prof ? L('Доза, % значения на оси', 'Dose, % of the axis value') : L('Доза, % максимума', 'Dose, % of maximum'),
     fmt,
     yInclude: [0, 100],
     aspect: 0.5,
@@ -303,7 +490,7 @@ function drawCurves(base, a) {
     crosshair: (x) => {
       const near = (pts) => pts.reduce((b, p) => (Math.abs(p.x - x) < Math.abs(b.x - x) ? p : b), pts[0]);
       const pn = near(toCm(a.normalized));
-      const rows = [{ cls: 's2', y: pn.y, text: `${L('новая', 'new')}: ${fmt(pn.y, 2)} %` }];
+      const rows = [{ cls: 's2', y: pn.y, text: `${prof ? L('новый', 'new') : L('новая', 'new')}: ${fmt(pn.y, 2)} %` }];
       if (ref.length) {
         const pr = near(toCm(ref));
         rows.unshift({ cls: 's1', y: pr.y, text: `${L('база', 'baseline')}: ${fmt(pr.y, 2)} %` });
@@ -312,31 +499,35 @@ function drawCurves(base, a) {
     },
   });
   $('#sc-chart-legend').innerHTML =
-    (ref.length ? `<span class="item">${legendSwatch({ line: true, dashed: true, cls: 's1' })}<span>${esc(L('базовая кривая', 'baseline curve'))} (${esc(fmtDate(base.date))})</span></span>` : '') +
-    `<span class="item">${legendSwatch({ line: true, cls: 's2' })}<span>${esc(L('новая кривая', 'new curve'))}</span></span>`;
+    (ref.length ? `<span class="item">${legendSwatch({ line: true, dashed: true, cls: 's1' })}<span>${esc(prof ? L('базовый профиль', 'baseline profile') : L('базовая кривая', 'baseline curve'))} (${esc(fmtDate(base.date))})</span></span>` : '') +
+    `<span class="item">${legendSwatch({ line: true, cls: 's2' })}<span>${esc(prof ? L('новый профиль', 'new profile') : L('новая кривая', 'new curve'))}</span></span>`;
 }
 
 function drawTrend(j, c) {
   const box = $('#sc-trend');
   if (!box) return;
-  const s = depthSeries(j, c.beam.id, { tolKey: tolKey() });
+  const prof = isProfile();
+  const pkey = prof ? profileKeys(j, c).key : '';
+  const s = prof ? (pkey ? profileSeries(j, c.beam.id, pkey, { tolKey: tolKey() }) : null) : depthSeries(j, c.beam.id, { tolKey: tolKey() });
   const legend = $('#sc-trend-legend');
   const pts = (s?.points ?? []).filter((p) => /^\d{4}-\d{2}-\d{2}$/.test(p.date));
   if (!pts.some((p) => p.status !== 'base')) {
-    box.innerHTML = `<p class="chart-empty">${esc(L('Тренд появится после первого измерения, записанного после базовой кривой.', 'The trend appears after the first measurement recorded after the baseline curve.'))}</p>`;
+    box.innerHTML = `<p class="chart-empty">${esc(prof ? L('Тренд появится после первого измерения, записанного после базового профиля.', 'The trend appears after the first measurement recorded after the baseline profile.') : L('Тренд появится после первого измерения, записанного после базовой кривой.', 'The trend appears after the first measurement recorded after the baseline curve.'))}</p>`;
     legend.innerHTML = '';
     return;
   }
   const day = (iso) => Math.round(Date.parse(`${iso}T00:00:00Z`) / 86400000);
-  const el = isElectron();
+  const el = isElectron() && !prof;
   const unit = el ? L('мм', 'mm') : '%';
-  const tol = s.tol;
+  const tol = prof ? s.tols.oafPct : s.tol;
   const days = pts.map((p) => day(p.date));
   const x0 = Math.min(...days);
   const x1 = Math.max(...days);
   const inTrend = pts.filter((p) => p.status !== 'other');
   const yr = Math.max(tol * 1.5, ...inTrend.map((p) => Math.abs(p.deviation)).filter(Number.isFinite));
-  const title = (p) => `${fmtDate(p.date)}: ${el ? `R50 = ${fmt(p.value, 3)} ${L('см', 'cm')}` : `PDD(10) = ${fmt(p.value, 2)} %`}; ${p.status === 'base' ? `${L('базовая кривая', 'baseline curve')} (${baseReasonText(p.reason)})` : `${L('от базы', 'from baseline')} ${fmtSigned(p.deviation, el ? 1 : 2)} ${unit}`}`;
+  const title = (p) => prof
+    ? `${fmtDate(p.date)}: ${p.status === 'base' ? `${L('базовый профиль', 'baseline profile')} (${baseReasonText(p.reason)})` : `${L('OAF от базы', 'OAF from baseline')} ${dpct(p.deviation)}`}`
+    : `${fmtDate(p.date)}: ${el ? `R50 = ${fmt(p.value, 3)} ${L('см', 'cm')}` : `PDD(10) = ${fmt(p.value, 2)} %`}; ${p.status === 'base' ? `${L('базовая кривая', 'baseline curve')} (${baseReasonText(p.reason)})` : `${L('от базы', 'from baseline')} ${fmtSigned(p.deviation, el ? 1 : 2)} ${unit}`}`;
   // отрезки ряда — от базы до следующей базы
   const segs = [];
   for (const p of inTrend) {
@@ -344,9 +535,9 @@ function drawTrend(j, c) {
     segs[segs.length - 1].push({ x: day(p.date), y: p.deviation });
   }
   scatterChart(box, {
-    label: el ? L('Изменение R50 от базовой кривой по датам', 'R50 change from the baseline curve by date') : L('Изменение PDD(10) от базовой кривой по датам', 'PDD(10) change from the baseline curve by date'),
+    label: prof ? L('Наибольшее изменение OAF от базового профиля по датам', 'Largest OAF change from the baseline profile by date') : el ? L('Изменение R50 от базовой кривой по датам', 'R50 change from the baseline curve by date') : L('Изменение PDD(10) от базовой кривой по датам', 'PDD(10) change from the baseline curve by date'),
     xLabel: L('Дата измерения', 'Measurement date'),
-    yLabel: el ? L('Изменение R50 от базы, мм', 'R50 change from baseline, mm') : L('Изменение PDD(10) от базы, %', 'PDD(10) change from baseline, %'),
+    yLabel: prof ? L('Изменение OAF от базы, %', 'OAF change from baseline, %') : el ? L('Изменение R50 от базы, мм', 'R50 change from baseline, mm') : L('Изменение PDD(10) от базы, %', 'PDD(10) change from baseline, %'),
     fmt,
     xFmt: monthLabel,
     xTicks: monthTicks,
@@ -372,10 +563,10 @@ function drawTrend(j, c) {
   const other = pts.filter((p) => p.status === 'other').length;
   legend.innerHTML =
     `<span class="item">${legendSwatch({ line: true, cls: 't1' })}<span>${esc(L('изменение от базы', 'change from baseline'))}</span></span>` +
-    `<span class="item">${legendSwatch({ shape: 'square', cls: 't1', hollow: true })}<span>${esc(L('базовая кривая (новый отсчёт)', 'baseline curve (new count)'))}</span></span>` +
+    `<span class="item">${legendSwatch({ shape: 'square', cls: 't1', hollow: true })}<span>${esc(prof ? L('базовый профиль (новый отсчёт)', 'baseline profile (new count)') : L('базовая кривая (новый отсчёт)', 'baseline curve (new count)'))}</span></span>` +
     `<span class="item">${legendSwatch({ shape: 'circle', cls: 'sig' })}<span>${esc(L('вне допуска', 'out of tolerance'))}</span></span>` +
     `<span class="item">${legendSwatch({ line: true, dashed: true, cls: 'aux' })}<span>${esc(L('допуск', 'tolerance'))}</span></span>` +
-    (other ? `<p class="sub-hint">${esc(L(`Не входят в тренд: ${other} — при других РИП, поле или аппликаторе, чем у базы.`, `Not in the trend: ${other}, measured at a different SSD, field or applicator than the baseline.`))}</p>` : '');
+    (other ? `<p class="sub-hint">${esc(L(`Не входят в тренд: ${other} — при других РИП, поле, аппликаторе или клине, чем у базы${prof ? ', или без сравнимых точек' : ''}.`, `Not in the trend: ${other}, measured at a different SSD, field, applicator or wedge than the baseline${prof ? ', or without comparable points' : ''}.`))}</p>` : '');
 }
 
 // ------------------------------------------------------------ отрисовка
@@ -405,26 +596,40 @@ function readFile(file) {
   const reader = new FileReader();
   reader.onload = () => {
     let text = String(reader.result ?? '');
+    // два столбца без заголовка — только PDD: в них нет оси и глубины профиля
     const parsed = parseMeasurement(text, file.name, { unit: 'mm', kind: 'pdd' });
+    text = '';
     if (parsed.error) {
       status(parsed.error);
       return;
     }
-    const list = pddCurves(parsed, kind);
-    if (!list.length) {
-      status(L(`В файле «${file.name}» нет кривых глубинной дозы (PDD).`, `The file “${file.name}” has no depth-dose (PDD) curves.`));
+    const pdd = pddCurves(parsed, kind);
+    const prof = profileCurves(parsed, kind);
+    if (!pdd.length && !prof.length) {
+      status(L(`В файле «${file.name}» нет ни кривых глубинной дозы (PDD), ни профилей.`, `The file “${file.name}” has neither depth-dose (PDD) curves nor profiles.`));
       return;
     }
+    // в файле только кривые другого вида — переключить лист на них
+    let switched = false;
+    if (isProfile() ? !prof.length : !pdd.length) {
+      draft.mode = isProfile() ? 'pdd' : 'profile';
+      switched = true;
+    }
+    const list = isProfile() ? prof : pdd;
     // по умолчанию — первая кривая вида пучка
     const first = Math.max(0, list.findIndex((x) => !x.other));
     loaded = { name: file.name, parsed, list, index: first, date: fileDateIso(list[first].curve.meta?.date) };
-    text = '';
+    if (isProfile()) draft.profKey = list[first].key;
     measDate = '';
     replacing = false;
     draft.quantity = '';
     persist();
     render();
-    status(L(`Файл «${file.name}» загружен.`, `The file “${file.name}” has been loaded.`));
+    status(switched
+      ? isProfile()
+        ? L(`Файл «${file.name}» загружен: в нём только профили — лист переключён на «Профили».`, `The file “${file.name}” has been loaded: it has only profiles, so the sheet has switched to “Profiles”.`)
+        : L(`Файл «${file.name}» загружен: в нём только PDD — лист переключён на «PDD».`, `The file “${file.name}” has been loaded: it has only PDD curves, so the sheet has switched to “PDD”.`)
+      : L(`Файл «${file.name}» загружен.`, `The file “${file.name}” has been loaded.`));
   };
   reader.onerror = () => status(L('Не удалось прочитать файл.', 'Could not read the file.'));
   reader.readAsText(file);
@@ -441,8 +646,10 @@ function makeBase() {
   const c = current(j);
   const input = inputNow();
   if (!input) return status(L('Сначала загрузите кривую из файла сканера.', 'Load a curve from a scanner file first.'));
-  const res = setDepthBase(j, c.beam.id, input, { today: today() });
+  const prof = isProfile();
+  const res = (prof ? setProfileBase : setDepthBase)(j, c.beam.id, input, { today: today() });
   if (res.error) return status(res.error);
+  if (prof) draft.profKey = res.base.key;
   updateJournal(() => res.journal, 'depth');
   loaded = null;
   replacing = false;
@@ -450,6 +657,11 @@ function makeBase() {
   draft.notes = '';
   persist();
   render();
+  if (prof) {
+    return status(res.replaced
+      ? L(`Базовый профиль «${keyText(res.base.key)}» заменён (${fmtDate(res.base.date)}). Сохраните журнал в файл, если автосохранение не включено.`, `The baseline profile “${keyText(res.base.key)}” has been replaced (${fmtDate(res.base.date)}). Save the journal file if autosave is off.`)
+      : L(`Профиль «${keyText(res.base.key)}» ${fmtDate(res.base.date)} стал базовым. Сохраните журнал в файл, если автосохранение не включено.`, `The profile “${keyText(res.base.key)}” of ${fmtDate(res.base.date)} is now the baseline. Save the journal file if autosave is off.`));
+  }
   status(res.replaced
     ? L(`Базовая кривая пучка заменена (${fmtDate(res.base.date)}). Сохраните журнал в файл, если автосохранение не включено.`, `The beam baseline curve has been replaced (${fmtDate(res.base.date)}). Save the journal file if autosave is off.`)
     : L(`Кривая ${fmtDate(res.base.date)} стала базовой. Сохраните журнал в файл, если автосохранение не включено.`, `The curve of ${fmtDate(res.base.date)} is now the baseline. Save the journal file if autosave is off.`));
@@ -460,8 +672,9 @@ function record() {
   const c = current(j);
   const input = inputNow();
   if (!input) return status(L('Сначала загрузите кривую из файла сканера.', 'Load a curve from a scanner file first.'));
-  const res = recordDepthCheck(j, c.beam.id, input, { today: today(), tolKey: tolKey() });
+  const res = (isProfile() ? recordProfileCheck : recordDepthCheck)(j, c.beam.id, input, { today: today(), tolKey: tolKey() });
   if (res.error) return status(res.error);
+  if (isProfile()) draft.profKey = res.record.key;
   updateJournal(() => res.journal, 'depth');
   loaded = null;
   draft.notes = '';
@@ -472,7 +685,7 @@ function record() {
     : L(`Измерение ${fmtDate(res.record.date)} записано в журнал.`, `The measurement of ${fmtDate(res.record.date)} has been recorded to the journal.`));
 }
 
-/** Подключить лист «Глубинная доза». */
+/** Подключить лист «PDD и профили». */
 export function initDepth() {
   statusEl = $('#depth-status');
   load();
@@ -496,12 +709,33 @@ export function initDepth() {
       persist();
       render();
       status('');
-    } else if (t.id === 'sc_file') readFile(t.files?.[0]);
-    else if (t.id === 'sc_curve') {
+    } else if (t.id === 'sc_file') {
+      readFile(t.files?.[0]);
+      t.value = '';
+    } else if (t.name === 'sc_mode') {
+      draft.mode = t.value === 'profile' ? 'profile' : 'pdd';
+      replacing = false;
+      // загруженный файл остаётся: список — кривые нового вида
+      if (loaded) {
+        loaded.list = listFor(loaded.parsed);
+        loaded.index = Math.max(0, loaded.list.findIndex((x) => !x.other));
+        loaded.date = fileDateIso(loaded.list[loaded.index]?.curve.meta?.date);
+        if (isProfile() && loaded.list.length) draft.profKey = loaded.list[loaded.index].key;
+      }
+      persist();
+      render();
+      status('');
+    } else if (t.id === 'sc_key') {
+      draft.profKey = t.value;
+      persist();
+      render();
+    } else if (t.id === 'sc_curve') {
       loaded.index = Number(t.value) || 0;
       loaded.date = fileDateIso(loaded.list[loaded.index]?.curve.meta?.date);
+      if (isProfile()) draft.profKey = loaded.list[loaded.index]?.key ?? draft.profKey;
       measDate = '';
       draft.quantity = '';
+      persist();
       render();
     } else if (t.id === 'sc_quantity') {
       draft.quantity = t.value;

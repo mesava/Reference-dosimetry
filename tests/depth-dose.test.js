@@ -137,7 +137,7 @@ test('электроны: изменение R50 в мм, допуск 2 мм (M
   assert.equal(depthSeries(j, 'e9', { tolKey: 'tg142' }).points.at(-1).status, 'out');
 });
 
-test('другие условия (РИП, поле, аппликатор) — запись помечена и в тренд не входит', () => {
+test('другие условия (РИП, поле, аппликатор, клин) — запись помечена и в тренд не входит', () => {
   let j = setDepthBase(journal(), 'b6', inputOf(photonCurve(), 'photon'), { today: TODAY }).journal;
   j = recordDepthCheck(j, 'b6', inputOf(photonCurve(0.005, { ssd: 90 }), 'photon', { date: '2026-02-01' }), { today: TODAY }).journal;
   assert.equal(j.scanChecks[0].compare.sameConditions, false);
@@ -145,6 +145,9 @@ test('другие условия (РИП, поле, аппликатор) — �
   assert.ok(sameConditions({ ssdCm: 100, fieldCm: [10, 10] }, { ssdCm: 100.3, fieldCm: [10.1, 10] }));
   assert.ok(sameConditions({ ssdCm: null, fieldCm: [null, null] }, { ssdCm: 100, fieldCm: [10, 10] }), 'неизвестное — не отличие');
   assert.ok(!sameConditions({ ssdCm: 100, fieldCm: [10, 10], applicator: '10X10' }, { ssdCm: 100, fieldCm: [10, 10], applicator: '15X15' }));
+  // клин (с 0.86.0): открытое поле и клин 60° — разные условия; в старых записях угла нет — не отличие
+  assert.ok(!sameConditions({ ssdCm: 100, fieldCm: [10, 10], wedge: 0 }, { ssdCm: 100, fieldCm: [10, 10], wedge: 60 }));
+  assert.ok(sameConditions({ ssdCm: 100, fieldCm: [10, 10] }, { ssdCm: 100, fieldCm: [10, 10], wedge: 60 }));
 });
 
 test('журнал из файла: NaN-параметры сохраняются как null и читаются обратно', () => {

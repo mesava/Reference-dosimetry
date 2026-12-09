@@ -54,8 +54,8 @@ const MODULES = {
   // лист «В пластинах» вкладок пучков: проверка выхода относительно калибровки в воде — не референсные условия;
   // адрес #co60/plates, #photons/plates, #electrons/plates
   plates: { title: (kind) => `${{ cobalt: '⁶⁰Co', electron: L('Электроны', 'Electrons') }[kind] ?? L('МВ фотоны', 'MV photons')} — ${L('проверка выхода в пластинах', 'output check in plates')}`, file: '-', importData: () => {}, status: (t) => platesStatus(t), tab: 'dosimetry', proto: false },
-  // адрес #photons/depth, #electrons/depth (с 0.85.0): глубинная доза из файлов сканера
-  depth: { title: (kind) => `${kind === 'electron' ? L('Электроны', 'Electrons') : L('МВ фотоны', 'MV photons')} — ${L('глубинная доза', 'depth dose')}`, file: '-', importData: () => {}, status: (t) => depthStatus(t), tab: 'dosimetry', proto: false },
+  // адрес #photons/depth, #electrons/depth (с 0.85.0; профили — с 0.86.0): PDD и профили из файлов сканера
+  depth: { title: (kind) => `${kind === 'electron' ? L('Электроны', 'Electrons') : L('МВ фотоны', 'MV photons')} — ${L('PDD и профили', 'PDD and profiles')}`, file: '-', importData: () => {}, status: (t) => depthStatus(t), tab: 'dosimetry', proto: false },
   jaffe: { title: () => L('Инструменты — график Яффе', 'Tools — Jaffé plot'), file: 'jaffe', importData: importJaffe, status: jaffeStatus, tab: 'prep' },
   tools: { title: () => L('Инструменты — перекрёстная калибровка', 'Tools — cross-calibration'), file: 'crosscal', importData: importCrossCal, status: crossCalStatus, tab: 'prep' },
   edepth: { title: () => L('Инструменты — кривая дозы электронов', 'Tools — electron depth dose'), file: 'edepth', importData: importEdepth, status: edepthStatus, tab: 'prep' },
@@ -83,7 +83,7 @@ function moduleForGroup(group) {
 const BEAM_TABS = { co60: 'cobalt', photons: 'photon', electrons: 'electron' };
 const TAB_OF_KIND = { cobalt: 'co60', photon: 'photons', electron: 'electrons' };
 const SESSION_TABS = ['photons', 'electrons'];
-// лист «Глубинная доза» (с 0.85.0) — у вкладок ускорительных пучков
+// лист «PDD и профили» (с 0.85.0, до 0.86.0 — «Глубинная доза») — у вкладок ускорительных пучков
 const DEPTH_TABS = ['photons', 'electrons'];
 // последний открытый лист вкладки пучков: щелчок по подвкладке возвращает к нему
 const sheetKey = (tab) => `reference-dosimetry.sheet.${tab}`;
@@ -118,7 +118,7 @@ function sheetsHtml(owner, sheet) {
   const items = [[owner, 'single', kind === 'cobalt' ? L('В воде', 'In water') : L('Одна энергия', 'Single energy')]];
   if (SESSION_TABS.includes(owner)) items.push([`${owner}/session`, 'session', L('Сеанс: все энергии', 'Session: all energies')]);
   items.push([`${owner}/plates`, 'plates', L('В пластинах', 'In plates')]);
-  if (DEPTH_TABS.includes(owner)) items.push([`${owner}/depth`, 'depth', L('Глубинная доза', 'Depth dose')]);
+  if (DEPTH_TABS.includes(owner)) items.push([`${owner}/depth`, 'depth', L('PDD и профили', 'PDD and profiles')]);
   return items
     .map(([to, key, text]) => {
       // начатый сеанс — точка и ход на ярлыке

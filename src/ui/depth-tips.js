@@ -7,6 +7,8 @@ const pop = (title, body, src) => `<h4>${title}</h4>${body.map((p) => `<p>${p}</
 const T398 = 'IAEA TRS-398 Rev.1 (2024)';
 const MPPG = () => L('AAPM MPPG 8.b (Krauss et al. 2023), табл. 4', 'AAPM MPPG 8.b (Krauss et al. 2023), Table 4');
 const TG142 = () => L('AAPM TG-142 (Klein et al. 2009), табл. III', 'AAPM TG-142 (Klein et al. 2009), Table III');
+const TG142S = () => L('AAPM TG-142 (Klein et al. 2009), табл. II и III', 'AAPM TG-142 (Klein et al. 2009), Tables II and III');
+const FOG = () => L('Fogliata et al. 2012, Med. Phys. 39 6455 (профили БВФ)', 'Fogliata et al. 2012, Med. Phys. 39 6455 (FFF profiles)');
 
 const TIPS = {
   zmax: () => L(
@@ -56,6 +58,43 @@ const TIPS = {
   tolset: () => L(
     pop('Набор допусков', ['Допуск на изменение от базовой кривой при ежегодной проверке: PDD(10) фотонов — 1 % в обоих наборах; R<sub>50</sub> электронов — 2 мм по MPPG 8.b (новее) или 1 мм по TG-142. Выбор общий с качеством пучка по калибровкам в «Журнале и трендах».'], `${MPPG()}; ${TG142()}.`),
     pop('Tolerance set', ['Tolerance on the change from the baseline curve at the annual check: photon PDD(10), 1% in both sets; electron R<sub>50</sub>, 2 mm per MPPG 8.b (newer) or 1 mm per TG-142. The choice is shared with the beam quality from calibrations in “Journal and trends”.'], `${MPPG()}; ${TG142()}.`),
+  ),
+  // ------------------------------------------------------------ профили (с 0.86.0)
+  width: () => L(
+    pop('Размер поля', ['Расстояние между точками 50 % профиля, нормированного на значение на оси (поле с выравнивающим фильтром). У пучков БВФ — между точками перегиба краёв (наибольший градиент), после перенормировки профиля так, что в них 50 %.'], `IEC 60976:2007, разд. 9; ${FOG()}.`),
+    pop('Field size', ['Distance between the 50% points of the profile normalized to the axis value (flattened beam). For FFF beams, between the inflection points of the edges (largest gradient), after renormalizing the profile so that they are at 50%.'], `IEC 60976:2007, Sec. 9; ${FOG()}.`),
+  ),
+  centre: () => L(
+    pop('Центр поля', ['Середина между краями поля относительно оси профиля в файле (x = 0). Смещение показывает сдвиг поля (диафрагмы, МЛК) или установки фантома.'], 'IEC 60976:2007, разд. 9.'),
+    pop('Field centre', ['Midpoint between the field edges relative to the profile axis in the file (x = 0). Its change shows a shift of the field (jaws, MLC) or of the phantom setup.'], 'IEC 60976:2007, Sec. 9.'),
+  ),
+  penumbra: () => L(
+    pop('Полутень 80–20 %', ['Расстояние между точками 80 % и 20 % на каждом краю профиля (у БВФ — по перенормированному профилю, точки перегиба = 50 %). Зависит от детектора: для сравнения с базой нужен тот же детектор.'], `IEC 60976:2007, разд. 9; ${FOG()}.`),
+    pop('Penumbra 80–20%', ['Distance between the 80% and 20% points on each edge of the profile (for FFF, on the renormalized profile with the inflection points at 50%). It depends on the detector: the same detector is needed to compare with the baseline.'], `IEC 60976:2007, Sec. 9; ${FOG()}.`),
+  ),
+  flatness: () => L(
+    pop('Неравномерность', ['D<sub>max</sub>/D<sub>min</sub>·100 % в выровненной области: полуширина F/2 − d<sub>m</sub>, где d<sub>m</sub> = 1 см при поле 5–10 см, 0,1·F при 10–30 см, 3 см при поле больше 30 см. Для поля меньше 5 см и у пучков БВФ не определена. По TG-142 изменение от базы — не больше 1 % (ежегодно).'], `IEC 60976:2007, разд. 9; ${TG142()}.`),
+    pop('Flatness', ['D<sub>max</sub>/D<sub>min</sub>·100% in the flattened area: half-width F/2 − d<sub>m</sub>, where d<sub>m</sub> = 1 cm for 5–10 cm fields, 0.1·F for 10–30 cm, 3 cm above 30 cm. Not defined below 5 cm and for FFF beams. Per TG-142 the change from baseline is at most 1% (annually).'], `IEC 60976:2007, Sec. 9; ${TG142()}.`),
+  ),
+  symmetry: () => L(
+    pop('Симметрия', ['Наибольшее отношение D(x)/D(−x)·100 % для симметричных точек выровненной области. По TG-142 изменение от базы — не больше ±1 % (ежегодно).'], `IEC 60976:2007, разд. 9; ${TG142()}.`),
+    pop('Symmetry', ['Largest ratio D(x)/D(−x)·100% for symmetric points of the flattened area. Per TG-142 the change from baseline is at most ±1% (annually).'], `IEC 60976:2007, Sec. 9; ${TG142()}.`),
+  ),
+  unflatness: () => L(
+    pop('Неплоскостность (БВФ)', ['D(0)/D(±0,8·F/2) — отношение дозы на оси к средней дозе в точках на 80 % полуширины поля. Описывает «купол» профиля пучка без выравнивающего фильтра.'], `${FOG()}.`),
+    pop('Unflatness (FFF)', ['D(0)/D(±0.8·F/2): the ratio of the axis dose to the mean dose at 80% of the field half-width. Describes the dome of a beam without a flattening filter.'], `${FOG()}.`),
+  ),
+  slope: () => L(
+    pop('Наклон (БВФ)', ['Средний градиент профиля между 1/3 и 2/3 полуширины поля, %/мм, слева и справа. У симметричного профиля одинаков по модулю с обеих сторон.'], `${FOG()}.`),
+    pop('Slope (FFF)', ['Mean gradient of the profile between 1/3 and 2/3 of the field half-width, %/mm, left and right. For a symmetric profile it has the same magnitude on both sides.'], `${FOG()}.`),
+  ),
+  oaf: () => L(
+    pop('Внеосевые отношения OAF', ['Доза в точке профиля в % к дозе на оси. Точки — как в MPPG 8.b для постоянства профиля: по две с каждой стороны — на границе центральных 80 % ширины поля (±0,4·F) и посередине между ней и осью (±0,2·F). Положения берутся по ширине поля базового профиля, чтобы каждое измерение сравнивалось в тех же точках. <b>Показатель для допуска</b>: наибольшее относительное изменение OAF от базы (OAF/OAF<sub>база</sub> − 1)·100 %; допуск 2 % (MPPG 8.b) или 1 % (TG-142).'], `${MPPG()}, D2; ${TG142S()}.`),
+    pop('Off-axis ratios OAF', ['Dose at a profile point in % of the axis dose. The points follow MPPG 8.b for profile constancy: two on each side, at the edge of the central 80% of the field width (±0.4·F) and midway between it and the axis (±0.2·F). The positions are taken from the field width of the baseline profile so that every measurement is compared at the same points. <b>The tolerance index</b>: the largest relative change of OAF from the baseline (OAF/OAF<sub>base</sub> − 1)·100%; tolerance 2% (MPPG 8.b) or 1% (TG-142).'], `${MPPG()}, D2; ${TG142S()}.`),
+  ),
+  proftol: () => L(
+    pop('Набор допусков для профилей', ['MPPG 8.b: наибольшее изменение OAF от базы — 2 %. TG-142: изменение OAF — 1 % (постоянство профиля), у пучков с выравнивающим фильтром ещё изменение неравномерности и симметрии — 1 %. Выбор общий с глубинной дозой и качеством пучка в «Журнале и трендах».'], `${MPPG()}, D2; ${TG142S()}.`),
+    pop('Tolerance set for profiles', ['MPPG 8.b: largest change of OAF from baseline 2%. TG-142: change of OAF 1% (profile constancy); for flattened beams also the change of flatness and symmetry, 1%. The choice is shared with the depth dose and the beam quality in “Journal and trends”.'], `${MPPG()}, D2; ${TG142S()}.`),
   ),
 };
 

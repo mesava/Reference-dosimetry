@@ -155,6 +155,8 @@ export function curveConditions(curve, quantity = '') {
     ssdCm: n(m.ssdCm),
     fieldCm: [n(m.fieldCm?.[0]), n(m.fieldCm?.[1])],
     applicator: String(m.applicator ?? ''),
+    // угол клина, градусы (0 — открытое поле; null — не записан в файле); с 0.86.0
+    wedge: n(m.wedge),
     detector: String(m.detector ?? ''),
     energy: n(m.energy),
     fff: !!m.fff,
@@ -166,7 +168,7 @@ export function curveConditions(curve, quantity = '') {
 /** Те же ли условия (РИП, поле), что у базы. Неизвестное в файле значение не считается отличием. */
 export function sameConditions(a, b) {
   const near = (x, y, tol) => x == null || y == null || !Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x - y) <= tol;
-  return near(a?.ssdCm, b?.ssdCm, SSD_TOL_CM) && near(a?.fieldCm?.[0], b?.fieldCm?.[0], FIELD_TOL_CM) && near(a?.fieldCm?.[1], b?.fieldCm?.[1], FIELD_TOL_CM) && String(a?.applicator || '') === String(b?.applicator || '');
+  return near(a?.ssdCm, b?.ssdCm, SSD_TOL_CM) && near(a?.fieldCm?.[0], b?.fieldCm?.[0], FIELD_TOL_CM) && near(a?.fieldCm?.[1], b?.fieldCm?.[1], FIELD_TOL_CM) && String(a?.applicator || '') === String(b?.applicator || '') && near(a?.wedge, b?.wedge, 0.5);
 }
 
 /** Кривая для хранения: [[x мм, % максимума]], округлённая (0,01 мм; 0,001 %). */
@@ -209,16 +211,16 @@ export function compareWithBase(base, analyzed, conditions, kind, { tolKey = QUA
   return { deviation: dev, tol, tolKey, status, sameConditions: same, diffs, ddMaxPct: dd, gamma11Pct: gamma, baseSetAt: base.setAt, baseDate: base.date };
 }
 
-const cleanParams = (p) => Object.fromEntries(Object.entries(p ?? {}).map(([k, v]) => [k, typeof v === 'number' && !Number.isFinite(v) ? null : v]));
+export const cleanParams = (p) => Object.fromEntries(Object.entries(p ?? {}).map(([k, v]) => [k, typeof v === 'number' && !Number.isFinite(v) ? null : v]));
 // null в параметрах (из файла журнала) — NaN при расчёте
 export const readParams = (p) => Object.fromEntries(Object.entries(p ?? {}).map(([k, v]) => [k, v === null ? NaN : v]));
 
 /** Проверки до записи: пучок вида kind, дата не в будущем, кривая разобрана. */
-function checkInput(j, beamId, input, today) {
+export function checkInput(j, beamId, input, today) {
   const found = beamOf(j, beamId);
   if (!found) return L('Выберите пучок журнала.', 'Select a journal beam.');
   const kind = beamKind(found.beam);
-  if (kind !== 'photon' && kind !== 'electron') return L('Глубинная доза — для пучков фотонов и электронов ускорителя.', 'Depth dose is for accelerator photon and electron beams.');
+  if (kind !== 'photon' && kind !== 'electron') return L('Кривые сканера — для пучков фотонов и электронов ускорителя.', 'Scanner curves are for accelerator photon and electron beams.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(input?.date ?? ''))) return L('Укажите дату измерения.', 'Enter the measurement date.');
   if (today && input.date > today) return L('Дата измерения — в будущем.', 'The measurement date is in the future.');
   if (!input.analyzed?.params) return L('Сначала загрузите кривую из файла сканера.', 'Load a curve from a scanner file first.');
