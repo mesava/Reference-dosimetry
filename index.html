@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <meta name="theme-color" content="#0d6670">
-<link rel="stylesheet" href="src/ui/styles.css?v=0.82.0">
+<link rel="stylesheet" href="src/ui/styles.css?v=0.83.0">
 </head>
 <body>
 <header class="topbar">
@@ -4069,6 +4069,24 @@
       <div id="hs-sessions" data-i18n-skip></div>
       <div class="actions"><button type="button" id="hs-csv">Выгрузить журнал в CSV</button></div>
       <p class="sub-hint">Таблица всех записей всех аппаратов для Excel: по строке на пучок в записи — дата, режим, доза, отклонение, поправки, камера и сигналы контрольной карты.</p>
+      <details class="jsb-more" id="hs-imp">
+        <summary>Перенести прежние записи выхода из Excel</summary>
+        <p class="sub-hint">История выхода, которую отделение вело в Excel до калькулятора, — чтобы тренд и контрольная карта начинались не с нуля. В Excel выделите таблицу выхода этого аппарата вместе с заголовками и вставьте её сюда (или откройте файл CSV). Первая строка — заголовки: «Дата», при желании «Режим» (калибровка или проверка) и названия пучков, как в «Оборудовании» («6 МВ», «10 МВ БВФ», «9 МэВ», «⁶⁰Co»); ниже — по строке на дату. Значения ложатся в записи аппарата с пометкой «из таблицы» и сразу входят в тренд и контрольную карту выхода. Показаний, поправок и камеры у них нет: k<sub>pol</sub>, k<sub>s</sub> и качество пучка из них не берутся, пластины к ним не привязываются. Измерение, уже записанное из вкладки, не заменяется.</p>
+        <div class="grid">
+          <div class="field span-all"><label for="hs_imp_text">Таблица</label><textarea id="hs_imp_text" class="mono" rows="7" spellcheck="false" placeholder="Дата&#9;6 МВ&#9;10 МВ&#9;9 МэВ&#10;15.01.2025&#9;0,4&#9;−0,2&#9;0,6&#10;12.02.2025&#9;0,7&#9;0,1&#9;0,3"></textarea></div>
+          <div class="field"><label for="hs_imp_kind">В ячейках</label><select id="hs_imp_kind">
+            <option value="dev">отклонение от номинала, %</option>
+            <option value="dose">доза на 100 МЕ, Гр (МВ и электроны)</option>
+          </select></div>
+          <div class="field"><label for="hs_imp_mode">Строки без столбца «Режим»</label><select id="hs_imp_mode">
+            <option value="check">проверка выхода</option>
+            <option value="cal">калибровка</option>
+          </select></div>
+        </div>
+        <div id="hs-imp-preview" data-i18n-skip></div>
+        <div class="actions"><button type="button" id="hs-imp-file">Открыть CSV…</button><button type="button" class="primary" id="hs-imp-ok" disabled>Перенести в журнал</button><button type="button" id="hs-imp-del">Удалить перенесённые значения аппарата</button></div>
+        <input type="file" id="hs_imp_input" accept=".csv,.tsv,.txt,text/csv,text/plain" hidden>
+      </details>
     </section>
 
     <section class="step" id="hs-report" hidden data-i18n-skip></section>
@@ -4205,6 +4223,6 @@
   <div class="dlg-body" id="kv-din-body"></div>
 </dialog>
 
-<script type="module" src="src/ui/app.js?v=0.82.0"></script>
+<script type="module" src="src/ui/app.js?v=0.83.0"></script>
 </body>
 </html>

@@ -27,7 +27,8 @@ export function sessionReportText(j, s) {
   out.push(`${L('Учреждение', 'Institution')}: ${orgText(j) || '—'}`);
   out.push(`${L('Аппарат', 'Machine')}: ${[m?.name, m?.serial ? `${L('№', 'S/N')} ${m.serial}` : ''].filter(Boolean).join(', ') || '—'}`);
   const coOnly = s.beams.length > 0 && s.beams.every((b) => beamKind(b) === 'cobalt');
-  out.push(`${L('Дата', 'Date')}: ${fmtDate(s.date)}; ${L('режим', 'mode')}: ${s.mode === 'cal' ? L('калибровка', 'calibration') : coOnly ? L('проверка выхода (k_pol, k_s и τ из последней калибровки)', 'output check (k_pol, k_s and τ from the last calibration)') : L('проверка выхода (k_pol и k_s из последней калибровки)', 'output check (k_pol and k_s from the last calibration)')}; ${L('протокол', 'protocol')}: ${tg ? 'TG-51' : 'TRS-398 Rev.1'}`);
+  const importOnly = s.beams.length > 0 && s.beams.every((b) => b.source === 'import');
+  out.push(`${L('Дата', 'Date')}: ${fmtDate(s.date)}; ${L('режим', 'mode')}: ${s.mode === 'cal' ? L('калибровка', 'calibration') : importOnly ? L('проверка выхода', 'output check') : coOnly ? L('проверка выхода (k_pol, k_s и τ из последней калибровки)', 'output check (k_pol, k_s and τ from the last calibration)') : L('проверка выхода (k_pol и k_s из последней калибровки)', 'output check (k_pol and k_s from the last calibration)')}; ${L('протокол', 'protocol')}: ${tg ? 'TG-51' : 'TRS-398 Rev.1'}`);
   out.push(`${L('Сотрудники', 'Staff')}: ${(s.staff || []).filter((x) => String(x).trim()).join(', ') || '—'}`);
   const env = s.env || {};
   if (env.T || env.P) out.push(`${L('Условия', 'Conditions')}: T = ${env.T || '—'} °C; P = ${env.P || '—'} ${unitLabel(PRESSURE_UNITS[env.P_unit] || PRESSURE_UNITS.kPa)}${env.H ? `; ${L('влажность', 'humidity')} ${env.H} %` : ''}`);
@@ -35,6 +36,15 @@ export function sessionReportText(j, s) {
   for (const b of s.beams) {
     const kind = beamKind(b);
     const name = m?.beams.find((x) => x.id === b.beamId)?.name || '—';
+    if (b.source === 'import') {
+      // значение, перенесённое из таблицы (с 0.83.0): показаний, поправок и камеры нет
+      const sum = b.summary || {};
+      const co = kind === 'cobalt';
+      const v = Number.isFinite(sum.value) ? `${L('доза', 'dose')} ${fmt(sum.value, 4)} ${L('Гр на 100 МЕ', 'Gy per 100 MU')}; ` : '';
+      out.push(`${name}: ${L('перенесено из таблицы (без показаний, поправок и камеры)', 'imported from a table (no readings, corrections or chamber)')}`);
+      out.push(`  ${v}${co ? L('от ожидаемой', 'from expected') : L('от номинала', 'from nominal')} ${fmtSigned(sum.deviation, 2)} % (${sum.status === 'out' ? L('вне допуска', 'out of tolerance') : L('в допуске', 'within tolerance')} ±${fmt(sum.tol, sum.tol % 1 ? 1 : 0)} %)`);
+      continue;
+    }
     const ch = chamberOf(j, b.chamberId);
     const el = electrometerOf(j, b.electrometerId);
     // свидетельство, по которому посчитан пучок: снимок записи (с 0.53.0), иначе — действовавшее на дату записи

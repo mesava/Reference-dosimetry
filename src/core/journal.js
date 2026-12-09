@@ -1445,6 +1445,13 @@ export function controlPoints(j, machineId, beamId) {
     const day = dayNumber(s.date);
     if (!b || !Number.isFinite(day) || !Number.isFinite(b.summary.deviation)) continue;
     const sum = b.summary;
+    // значение, перенесённое из таблицы (core/journal-import.js, с 0.83.0): камеры, коэффициентов и геометрии у него нет —
+    // смену оборудования оно не отмечает и сравнения для следующей записи не задаёт; новый отсчёт — только по отметке
+    if (b.source === 'import') {
+      const restart = s.spcRestart ? 'manual' : '';
+      out.push({ day, date: s.date, sessionId: s.id, mode: s.mode, tol: sum.tol, value: sum.deviation, stage: 'single', restart: !!restart && out.length > 0, reason: restart || undefined, imported: true });
+      continue;
+    }
     // геометрия калибровки и точка номинала: при их смене меняется сам номинал и уровень отклонений
     const geo = b.form && kind in CAL_GEO_KEYS ? `${calGeoKey(kind, b.form)}|${sum.at ?? ''}` : String(sum.at ?? '');
     const sig = { chamberId: b.chamberId || '', electrometerId: b.electrometerId || '', ndw: Number(sum.ndw), kelec: Number(sum.kelec), geo };
@@ -1913,7 +1920,8 @@ export function recordTabBeam(j, { machineId, beamId, form, kind = 'photon', tod
   const session = {
     ...base,
     staff: allStaff.length ? allStaff : [''],
-    env: base.beams.length ? base.env : env,
+    // у записи только из перенесённых значений (core/journal-import.js) условий нет — берутся условия вкладки
+    env: base.beams.some((x) => x.source !== 'import') ? base.env : env,
     beams: [...base.beams.filter((x) => x.beamId !== beamId), entry],
     saved: new Date().toISOString(),
   };

@@ -20,6 +20,7 @@ import { normalizeKvVisit, computeKvVisit } from '../core/kv-session.js';
 import { kvProtocolHtml } from './kv-summary-ui.js';
 import { BR_ALL, isBrachyPick, hasBrachy, brachyPickOptions, brachyPickValid, brachyPickText, brachyPickRecords, brachyRecordsHtml, brachyCharts, brachyChartsHtml, drawBrachyCharts, brachyMessages, isoDateText, recordOut } from './brachy-log-ui.js';
 import { removeBrachyRecord, brachySheetText } from '../core/brachy-records.js';
+import { initImport, renderImport } from './journal-import-ui.js';
 import { qualitySeries, qualityMessages, qualityParamText, QUALITY_TOLS, QUALITY_TOL_DEFAULT } from '../core/journal-quality.js';
 
 const ROOT = () => $('#module-history');
@@ -31,6 +32,8 @@ let spcBeamId = ''; // пучок контрольной карты
 let commonRes = null; // общая часть записей показанного вида
 let checkKey = ''; // пара камер «Контроля дозиметра»
 let checkRes = null; // её карта и оценка стабильности
+const SESSIONS_SHOWN = 20; // записей аппарата в списке раздела «Записи журнала» до «Показать более ранние»
+let showAllSessions = false;
 // допуск на изменение качества пучка (MPPG 8.b или TG-142) — настройка страницы, не журнала
 const QTOL_KEY = 'reference-dosimetry.qualityTol';
 let qualityTolKey = (() => {
@@ -250,9 +253,11 @@ function renderTables(j, series) {
           : L('В ячейке: k_pol (сверху) и k_s, измеренные при калибровке. Их изменение от калибровки к калибровке — ранний признак неполадки камеры, кабеля или электрометра.', 'In each cell: k_pol (top) and k_s measured at the calibration. A change between calibrations is an early sign of a problem with the chamber, cable or electrometer.'))}</p>`
     : `<p class="sub-hint">${esc(L('Калибровок этого аппарата в журнале нет.', 'No calibrations of this machine in the journal.'))}</p>`;
   // список сеансов
+  // с переносом истории из Excel (0.83.0) записей бывают сотни: сначала последние SESSIONS_SHOWN
+  const hidden = showAllSessions ? 0 : Math.max(0, sessions.length - SESSIONS_SHOWN);
   $('#hs-sessions').innerHTML = sessions.length
     ? `<ul class="jsessions">${sessions
-        .slice()
+        .slice(hidden)
         .reverse()
         .map((s) => {
           const bs = s.beams.filter((b) => b.summary);
@@ -263,7 +268,8 @@ function renderTables(j, series) {
               const name = m?.beams.find((x) => x.id === b.beamId)?.name || '—';
               const x = b.summary;
               const co = beamKind(b) === 'cobalt';
-              const val = x.ok ? `${fmt(x.value, co ? 2 : 4)}${Number.isFinite(x.deviation) ? ` (${fmtSigned(x.deviation, 2)} %)` : ''}` : '—';
+              const imp = b.source === 'import';
+              const val = x.ok ? `${Number.isFinite(x.value) ? fmt(x.value, co ? 2 : 4) : ''}${Number.isFinite(x.deviation) ? (Number.isFinite(x.value) ? ` (${fmtSigned(x.deviation, 2)} %)` : `${fmtSigned(x.deviation, 2)} %`) : ''}${imp ? ` — ${L('из таблицы', 'from a table')}` : ''}` : '—';
               return `<li class="${x.status === 'out' ? 'st-out' : ''}"><span>${esc(name)}: ${esc(val)}</span>${b.form ? `<button type="button" class="link-btn" data-open-beam="${esc(s.id)}|${esc(b.beamId)}">${esc(L('Открыть во вкладке', 'Open in the tab'))}</button>` : ''}</li>`;
             })
             .join('');
@@ -274,7 +280,7 @@ function renderTables(j, series) {
             <div class="jmove" data-move-form="${esc(s.id)}" hidden><label>${esc(L('Новая дата записи', 'New date of the record'))} <input type="date" data-move-date value="${esc(s.date)}" max="${esc(today())}"></label> <button type="button" class="primary" data-move-ok="${esc(s.id)}">${esc(L('Перенести', 'Move'))}</button> <button type="button" data-move-cancel>${esc(L('Отмена', 'Cancel'))}</button>
               <p class="sub-hint">${esc(L('Переносятся все пучки записи вместе; показания, поправки и доза не меняются (у ⁶⁰Co ожидаемая мощность дозы пересчитывается по распаду на новую дату).', 'All beams of the record are moved together; the readings, corrections and dose do not change (for ⁶⁰Co the expected dose rate is decay-corrected to the new date).'))}</p><p class="jmove-err st-out" role="alert"></p></div></li>`;
         })
-        .join('')}</ul>`
+        .join('')}</ul>${hidden ? `<div class="actions"><button type="button" class="link-btn" data-show-all>${esc(L(`Показать более ранние записи (${hidden})`, `Show earlier records (${hidden})`))}</button></div>` : ''}`
     : `<p class="sub-hint">${esc(L('Записей пока нет: выберите пучок журнала во вкладке «⁶⁰Co», «МВ фотоны» или «Электроны» (раздел 1), измерьте и нажмите «Записать в журнал».', 'No records yet: select a journal beam in the ⁶⁰Co, MV photons or Electrons tab (section 1), measure and click "Record to journal".'))}</p>`;
   for (const btn of $('#hs-sessions').querySelectorAll('[data-del-session]')) {
     armButton(btn, btn.textContent, () => L('Удалить запись?', 'Delete the record?'), () => {
@@ -669,6 +675,7 @@ function render() {
   renderControl(j, series);
   renderQuality(j, series);
   renderTables(j, series);
+  renderImport();
   renderPlates(j);
   renderReadout(j, series);
   renderReport();
@@ -682,6 +689,7 @@ export function historyStatus(text) {
 export function initHistory() {
   setStatus = makeStatus($('#hs-status'));
   setupFilePanel($('#hs-file'), (t) => setStatus(t));
+  initImport({ machineId: () => machineId, status: (t) => setStatus(t) });
   render();
   $('#hs_beam').addEventListener('change', (e) => {
     spcBeamId = e.target.value;
@@ -720,6 +728,7 @@ export function initHistory() {
   });
   $('#hs_machine').addEventListener('change', (e) => {
     machineId = e.target.value;
+    showAllSessions = false;
     kindChosen = false;
     render();
   });
@@ -753,6 +762,11 @@ export function initHistory() {
     }
   });
   $('#hs-sessions').addEventListener('click', (e) => {
+    if (e.target.closest('[data-show-all]')) {
+      showAllSessions = true;
+      render();
+      return;
+    }
     // перенос записи на другую дату (moveSession): поле даты под кнопками записи
     const mv = e.target.closest('[data-move-session]');
     if (mv) {

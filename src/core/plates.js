@@ -138,7 +138,7 @@ export function kspolFactor({ ks, kpol }, cal) {
 export function waterCalibrations(j, beamId) {
   return j.sessions
     .filter((s) => s.mode === 'cal')
-    .map((s) => ({ s, b: s.beams.find((x) => x.beamId === beamId && x.include !== false && x.summary?.ok && Number.isFinite(x.summary.value)) }))
+    .map((s) => ({ s, b: s.beams.find((x) => x.beamId === beamId && x.include !== false && x.source !== 'import' && x.summary?.ok && Number.isFinite(x.summary.value)) }))
     .filter((x) => x.b)
     .sort((a, b) => String(b.s.date).localeCompare(String(a.s.date)) || (a.s.protocol === 'tg51') - (b.s.protocol === 'tg51'))
     .map(({ s, b }) => ({ sessionId: s.id, date: s.date, protocol: s.protocol === 'tg51' ? 'tg51' : 'trs', summary: b.summary, chamberId: b.chamberId || '', electrometerId: b.electrometerId || '' }));
