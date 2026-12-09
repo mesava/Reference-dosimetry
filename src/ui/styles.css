@@ -1988,3 +1988,13 @@ table.kv-prot-sign tr.sig-cap td { padding: 1px 0 0; font-size: 10.5px; color: v
 .imp-sum { margin: 8px 0 4px; }
 .imp-msgs { margin: 4px 0 8px; padding-left: 1.2em; font-size: 13px; color: var(--muted); }
 .imp-msgs li.st-out { color: var(--err); }
+
+/* лист «Глубинная доза» (0.85.0) */
+.nocase { text-transform: none; }
+.depth .sc-intro { max-width: 820px; }
+.depth .sc-base-line { margin: 4px 0 8px; }
+.depth .sc-tol { max-width: 260px; }
+.depth .sc-replace { margin-top: 10px; padding: 8px 12px; border-left: 3px solid var(--warn); border-radius: 4px; background: var(--warn-soft); }
+.depth .sc-replace p { margin: 0 0 8px; font-size: 13.5px; }
+.depth .sc-hist { margin-top: 10px; }
+.depth .sc-hist summary { cursor: pointer; font-size: 13.5px; color: var(--muted); }

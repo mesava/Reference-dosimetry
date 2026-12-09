@@ -113,6 +113,7 @@ const PART = {
   plateChecks: () => L('проверка в пластинах', 'plate check'),
   kvRecords: () => L('запись kV', 'kV record'),
   sourceChecks: () => L('проверка контрольным источником', 'check-source check'),
+  scanChecks: () => L('измерение глубинной дозы', 'depth-dose measurement'),
 };
 
 /** Название элемента журнала для текста конфликта. */

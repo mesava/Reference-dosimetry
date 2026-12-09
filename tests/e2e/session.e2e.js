@@ -33,7 +33,7 @@ test('сеанс: два пучка фотонов подряд записыва
   const norm = (xs) => xs.map((t) => t.replace(/\s+/g, ' ').trim());
   assert.deepEqual(norm(await page.locator('#module-session .subtools a').allInnerTexts()), ['⁶⁰Co', 'МВ фотоны', 'Электроны', 'kV-рентген', 'Брахитерапия']);
   assert.equal(await page.locator('#module-session .subtools a[aria-current]').innerText(), 'МВ фотоны');
-  assert.deepEqual(norm(await page.locator('#module-session .beam-sheets a').allInnerTexts()), ['Одна энергия', 'Сеанс: все энергии', 'В пластинах']);
+  assert.deepEqual(norm(await page.locator('#module-session .beam-sheets a').allInnerTexts()), ['Одна энергия', 'Сеанс: все энергии', 'В пластинах', 'Глубинная доза']);
   assert.equal(await page.locator('#module-session .beam-sheets a[aria-current]').innerText(), 'Сеанс: все энергии');
   assert.match(await page.title(), /МВ фотоны — сеанс/);
 
@@ -70,7 +70,7 @@ test('сеанс: два пучка фотонов подряд записыва
   assert.ok(await page.locator('#ph-sbar').isHidden(), 'без сеанса полосы нет');
 
   // новый сеанс: ярлык «Сеанс» рабочего листа; аппарат, дата, энергии (отмечены все), порядок — 10 МВ первым
-  assert.deepEqual(norm(await page.locator('#module-photons .beam-sheets a').allInnerTexts()), ['Одна энергия', 'Сеанс: все энергии', 'В пластинах']);
+  assert.deepEqual(norm(await page.locator('#module-photons .beam-sheets a').allInnerTexts()), ['Одна энергия', 'Сеанс: все энергии', 'В пластинах', 'Глубинная доза']);
   await page.locator('#module-photons .beam-sheets a', { hasText: 'Сеанс' }).click();
   await pause();
   assert.equal(await page.evaluate(() => location.hash), '#photons/session');

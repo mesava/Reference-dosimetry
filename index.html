@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <meta name="theme-color" content="#0d6670">
-<link rel="stylesheet" href="src/ui/styles.css?v=0.84.0">
+<link rel="stylesheet" href="src/ui/styles.css?v=0.85.0">
 </head>
 <body>
 <header class="topbar">
@@ -2704,6 +2704,21 @@
 </main>
 </div>
 
+<div class="module" id="module-depth" role="tabpanel" aria-labelledby="tab-dosimetry" hidden>
+<main class="start plates depth">
+    <nav class="subtools" aria-label="Дозиметрия">
+      <a href="#co60" data-module="co60">⁶⁰Co</a>
+      <a href="#photons" data-module="photons">МВ фотоны</a>
+      <a href="#electrons" data-module="electrons">Электроны</a>
+      <a href="#kv" data-module="kv">kV-рентген</a>
+      <a href="#brachy" data-module="brachy">Брахитерапия</a>
+    </nav>
+    <nav class="kv-pages beam-sheets" data-owner="" aria-label="Листы вкладки" data-i18n-skip></nav>
+    <div id="depth-root" data-i18n-skip></div>
+    <p class="status-line" id="depth-status" role="status"></p>
+</main>
+</div>
+
 <div class="module" id="module-tools" role="tabpanel" aria-labelledby="tab-prep" hidden>
 <main class="layout">
   <form id="cc-sheet" class="sheet" autocomplete="off" novalidate>
@@ -4247,6 +4262,6 @@
   <div class="dlg-body" id="kv-din-body"></div>
 </dialog>
 
-<script type="module" src="src/ui/app.js?v=0.84.0"></script>
+<script type="module" src="src/ui/app.js?v=0.85.0"></script>
 </body>
 </html>
