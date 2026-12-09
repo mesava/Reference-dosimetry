@@ -59,6 +59,10 @@ const TIPS = {
     pop('Набор допусков', ['Допуск на изменение от базовой кривой при ежегодной проверке: PDD(10) фотонов — 1 % в обоих наборах; R<sub>50</sub> электронов — 2 мм по MPPG 8.b (новее) или 1 мм по TG-142. Выбор общий с качеством пучка по калибровкам в «Журнале и трендах».'], `${MPPG()}; ${TG142()}.`),
     pop('Tolerance set', ['Tolerance on the change from the baseline curve at the annual check: photon PDD(10), 1% in both sets; electron R<sub>50</sub>, 2 mm per MPPG 8.b (newer) or 1 mm per TG-142. The choice is shared with the beam quality from calibrations in “Journal and trends”.'], `${MPPG()}; ${TG142()}.`),
   ),
+  diff: () => L(
+    pop('Разность новой и базовой кривой', ['Справочно. Новая кривая минус базовая в каждой точке новой (база — линейная интерполяция), обе нормированы так же, как на графике выше: PDD — на максимум, профиль — на значение на оси. Показаны точки, где обе выше 20 %; пунктир — ±1 % (критерий дозы γ 1 %/1 мм). Большая разность в полутени профиля обычно — сдвиг края или другой детектор, а не изменение пучка.'], 'Low et al. 1998, Med. Phys. 25 656–61; AAPM TG-218 (Miften et al. 2018).'),
+    pop('Difference between the new and the baseline curve', ['For reference. The new curve minus the baseline at each point of the new one (baseline linearly interpolated), both normalized as on the chart above: PDD to the maximum, profile to the axis value. Points where both are above 20% are shown; dashed: ±1% (the dose criterion of γ 1%/1 mm). A large difference in the profile penumbra usually means an edge shift or a different detector rather than a beam change.'], 'Low et al. 1998, Med. Phys. 25 656–61; AAPM TG-218 (Miften et al. 2018).'),
+  ),
   // ------------------------------------------------------------ профили (с 0.86.0)
   width: () => L(
     pop('Размер поля', ['Расстояние между точками 50 % профиля, нормированного на значение на оси (поле с выравнивающим фильтром). У пучков БВФ — между точками перегиба краёв (наибольший градиент), после перенормировки профиля так, что в них 50 %.'], `IEC 60976:2007, разд. 9; ${FOG()}.`),

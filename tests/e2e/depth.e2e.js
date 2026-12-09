@@ -82,21 +82,22 @@ test('глубинная доза: база, измерение в допуск�
 
   // измерение в допуске
   await page.setInputFiles('#sc_file', mcc([{ b: 0.00502, field: 10, ssd: 100, date: '10-Mar-2026' }]));
-  await page.waitForSelector('#sc-result .plates-dose');
-  assert.match(await page.locator('#sc-result .plates-dose').innerText(), /Изменение PDD\(10\)[\s\S]*−0,\d\d %[\s\S]*в допуске/);
+  await page.waitForSelector('#sc-side-head .plates-dose');
+  assert.match(await page.locator('#sc-side-head .plates-dose').innerText(), /Изменение PDD\(10\)[\s\S]*−0,\d\d %[\s\S]*в допуске/);
   await page.click('button[data-dd="record"]');
   assert.match(await page.locator('#depth-status').innerText(), /10\.03\.2026 записано в журнал/);
 
   // вне допуска
   await page.setInputFiles('#sc_file', mcc([{ b: 0.0053, field: 10, ssd: 100, date: '10-Apr-2026' }]));
-  await page.waitForSelector('#sc-result .plates-dose');
-  assert.match(await page.locator('#sc-result .plates-dose').innerText(), /вне допуска · допуск ±1 %/);
+  await page.waitForSelector('#sc-side-head .plates-dose');
+  assert.match(await page.locator('#sc-side-head .plates-dose').innerText(), /вне допуска · допуск ±1 %/);
   await page.click('button[data-dd="record"]');
 
   // другое поле: пометка, в тренд не входит
   await page.setInputFiles('#sc_file', mcc([{ b: 0.005, field: 5, ssd: 100, date: '10-May-2026' }]));
-  await page.waitForSelector('#sc-result .plates-dose');
-  assert.match(await page.locator('#sc-result').innerText(), /условия не как у базы[\s\S]*в тренд измерение не войдёт/);
+  await page.waitForSelector('#sc-side-head .plates-dose');
+  assert.match(await page.locator('#sc-side-head').innerText(), /условия не как у базы/);
+  assert.match(await page.locator('#sc-result').innerText(), /в тренд измерение не войдёт/);
   await page.click('button[data-dd="record"]');
   const table = await root.locator('table').last().innerText();
   assert.match(table, /10\.05\.2026[\s\S]*другие — в тренд не входит[\s\S]*10\.04\.2026[\s\S]*10\.03\.2026[\s\S]*как у базы/);
@@ -142,8 +143,8 @@ test('глубинная доза: база, измерение в допуск�
   await page.waitForSelector('#sc_quantity');
   await page.click('button[data-dd="base"]');
   await page.setInputFiles('#sc_file', mcc([{ shift: 1.5, field: 10, ssd: 100, date: '10-Feb-2026' }], 'E'));
-  await page.waitForSelector('#sc-result .plates-dose');
-  assert.match(await page.locator('#sc-result .plates-dose').innerText(), /Изменение R50[\s\S]*\+1,5 мм[\s\S]*вне допуска · допуск ±1 мм \(TG-142\)/);
+  await page.waitForSelector('#sc-side-head .plates-dose');
+  assert.match(await page.locator('#sc-side-head .plates-dose').innerText(), /Изменение R50[\s\S]*\+1,5 мм[\s\S]*вне допуска · допуск ±1 мм \(TG-142\)/);
   assert.deepEqual(errors, []);
 });
 
@@ -169,20 +170,25 @@ test('профили: переключатель, база на ось, глуб
   assert.match(opts[0], /поперёк \(X\), глубина 10 см, поле 10×10 см/);
   assert.match(await root.locator('.sc-params').innerText(), /Размер поля[\s\S]*10,0\d см[\s\S]*Симметрия/);
   assert.equal(await root.locator('.sc-oaf tbody tr').count(), 4);
+  // справа — новый профиль на графике
+  assert.equal(await root.locator('#sc-chart svg').count(), 1);
+  assert.match(await root.locator('.sc-batch').innerText(), /Сделать базовыми все профили файла без базы \(3\)/);
   await page.click('button[data-dd="base"]');
   await page.waitForSelector('.sc-bases');
-  // второй ключ: поле 20×20
-  await page.setInputFiles('#sc_file', mccProfiles([{ axis: 'X', depth: 100, field: 10, date: '10-Jan-2026' }, { axis: 'Y', depth: 100, field: 10, date: '10-Jan-2026' }, { axis: 'X', depth: 100, field: 20, date: '10-Jan-2026' }]));
-  await page.waitForSelector('#sc_curve');
-  await page.selectOption('#sc_curve', '2');
-  await page.click('button[data-dd="base"]');
-  await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('reference-dosimetry.journal.v1')).journal.machines[0].beams[0].scanBase.profiles).length === 2);
-  assert.equal(await root.locator('.sc-bases tbody tr').count(), 2);
+  // файл остаётся: следующий профиль без базы (CR и IN в одном файле)
+  assert.equal(await page.locator('#sc_curve').inputValue(), '1');
+  assert.match(await page.locator('#depth-status').innerText(), /Следующий профиль файла без базы/);
+  // остальные два — одной кнопкой
+  await page.click('button[data-dd="base-all"]');
+  await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('reference-dosimetry.journal.v1')).journal.machines[0].beams[0].scanBase.profiles).length === 3);
+  assert.equal(await root.locator('.sc-bases tbody tr').count(), 3);
+  // без файла справа — база выбранного в тренде профиля
+  assert.equal(await root.locator('#sc-chart svg').count(), 1);
 
   // измерение с наклоном: OAF ≈ 1,2 % — в допуске MPPG 8.b (2 %), вне TG-142 (1 %)
   await page.setInputFiles('#sc_file', mccProfiles([{ axis: 'X', depth: 100, field: 10, tilt: 0.0003, date: '10-Mar-2026' }]));
-  await page.waitForSelector('#sc-result .plates-dose');
-  assert.match(await root.locator('#sc-result .plates-dose').innerText(), /Наибольшее изменение OAF[\s\S]*1,2\d %[\s\S]*в допуске · допуск OAF ±2 % \(MPPG 8\.b\)/);
+  await page.waitForSelector('#sc-side-head .plates-dose');
+  assert.match(await root.locator('#sc-side-head .plates-dose').innerText(), /Наибольшее изменение OAF[\s\S]*1,2\d %[\s\S]*в допуске · допуск OAF ±2 % \(MPPG 8\.b\)/);
   await page.click('button[data-dd="record"]');
   await page.waitForFunction(() => JSON.parse(localStorage.getItem('reference-dosimetry.journal.v1')).journal.scanChecks.length === 1);
   const j = await page.evaluate(() => JSON.parse(localStorage.getItem('reference-dosimetry.journal.v1')).journal);
@@ -192,6 +198,7 @@ test('профили: переключатель, база на ось, глуб
   assert.equal(await root.locator('#sc_key').inputValue(), 'x@100@10x10');
   assert.equal(await root.locator('#sc-trend svg').count(), 1);
   assert.equal(await root.locator('tr.st-out').count(), 0);
+  assert.equal(await root.locator('#sc-diff-wrap').isHidden(), true, 'без файла разности нет');
   await page.selectOption('#sc_tol', 'tg142');
   assert.equal(await root.locator('tr.st-out').count(), 1);
   // режим PDD — своё содержимое, измерение профиля в его тренд не попадает
