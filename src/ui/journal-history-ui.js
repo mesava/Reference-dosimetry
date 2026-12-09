@@ -21,6 +21,8 @@ import { kvProtocolHtml } from './kv-summary-ui.js';
 import { BR_ALL, isBrachyPick, hasBrachy, brachyPickOptions, brachyPickValid, brachyPickText, brachyPickRecords, brachyRecordsHtml, brachyCharts, brachyChartsHtml, drawBrachyCharts, brachyMessages, isoDateText, recordOut } from './brachy-log-ui.js';
 import { removeBrachyRecord, brachySheetText } from '../core/brachy-records.js';
 import { initImport, renderImport } from './journal-import-ui.js';
+import { initSourceChecks, renderSourceChecks } from './check-source-ui.js';
+import { sourceMessages } from '../core/check-source.js';
 import { qualitySeries, qualityMessages, qualityParamText, QUALITY_TOLS, QUALITY_TOL_DEFAULT } from '../core/journal-quality.js';
 
 const ROOT = () => $('#module-history');
@@ -598,7 +600,7 @@ function renderReadout(j, series) {
   const msgs = equipmentDue(j, today()).map((d) => `<li class="${d.status === 'overdue' ? 'warn' : 'info'}"><span class="lvl">${esc(d.status === 'overdue' ? L('Срок калибровки прошёл', 'Calibration overdue') : L('Срок калибровки подходит', 'Calibration due soon'))}</span><span>${esc(`${d.text}: ${fmtDate(d.dueDate)}`)}</span></li>`);
   const noDue = equipmentNoDue(j);
   if (noDue.length) msgs.push(`<li class="info"><span class="lvl">${esc(L('Срок калибровки не задан', 'No calibration due date'))}</span><span>${esc(L(`${noDue.map((x) => x.text || (x.kind === 'chamber' ? 'камера' : 'электрометр')).join('; ')}: укажите «Действует до» в «Оборудовании», иначе напоминания о сроке калибровки не будет.`, `${noDue.map((x) => x.text || x.kind).join('; ')}: enter "Valid until" in Equipment, otherwise there will be no calibration due reminder.`))}</span></li>`);
-  for (const x of [...spcMessages(j, machineId, series.map((s) => s.beam), commonRes), ...qualityMessages(j, machineId, { tolKey: qualityTolKey }), ...checkSignalMessages(j, machineId)]) msgs.push(`<li class="${x.level}"><span class="lvl">${esc(x.head)}</span><span>${esc(x.text)}</span></li>`);
+  for (const x of [...spcMessages(j, machineId, series.map((s) => s.beam), commonRes), ...qualityMessages(j, machineId, { tolKey: qualityTolKey }), ...checkSignalMessages(j, machineId), ...sourceMessages(j)]) msgs.push(`<li class="${x.level}"><span class="lvl">${esc(x.head)}</span><span>${esc(x.text)}</span></li>`);
   if (lastCal && dayNumber(today()) - dayNumber(lastCal.date) > 365) msgs.push(`<li class="info"><span class="lvl">${esc(L('Калибровка', 'Calibration'))}</span><span>${esc(L(`Последняя калибровка аппарата — больше года назад (${fmtDate(lastCal.date)}).`, `The machine's last calibration was more than a year ago (${fmtDate(lastCal.date)}).`))}</span></li>`);
   $('#hs-messages').innerHTML = msgs.join('') || `<li class="info"><span class="lvl">${esc(L('Всё в порядке', 'All clear'))}</span><span>${esc(L('Ни один срок калибровки камер и электрометров не истёк и не истекает в ближайшие 30 дней.', 'No chamber or electrometer calibration has expired or expires within the next 30 days.'))}</span></li>`;
   $('#hs-mobile-value').textContent = `${m?.name || '—'}: ${sessions.length}`;
@@ -673,6 +675,7 @@ function render() {
   const series = seriesOf(j);
   renderChart(series);
   renderControl(j, series);
+  renderSourceChecks();
   renderQuality(j, series);
   renderTables(j, series);
   renderImport();
@@ -690,6 +693,7 @@ export function initHistory() {
   setStatus = makeStatus($('#hs-status'));
   setupFilePanel($('#hs-file'), (t) => setStatus(t));
   initImport({ machineId: () => machineId, status: (t) => setStatus(t) });
+  initSourceChecks({ status: (t) => setStatus(t), budget: (u, note) => bridge.toBudget(u, note) });
   render();
   $('#hs_beam').addEventListener('change', (e) => {
     spcBeamId = e.target.value;

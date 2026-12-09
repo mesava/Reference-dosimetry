@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <meta name="theme-color" content="#0d6670">
-<link rel="stylesheet" href="src/ui/styles.css?v=0.83.0">
+<link rel="stylesheet" href="src/ui/styles.css?v=0.84.0">
 </head>
 <body>
 <header class="topbar">
@@ -4093,12 +4093,36 @@
 
     <section class="step hs-beam" aria-labelledby="hs-s7" id="hs-check-sec" hidden>
       <header><span class="step-no">7</span><h2 id="hs-s7">Контроль дозиметра</h2>
-        <p class="hint">Проверки второй камерой (по желанию, во вкладке дозиметрии, раздел «Проверка дозиметра второй камерой»): отношение доз рабочей и второй камеры, (r − 1) в процентах, с центральной линией и границами ±2σ и ±3σ. Сдвиг отношения — изменилась одна из двух систем. Отсчёт начинается заново после смены электрометра или калибровочного коэффициента любой из камер. Разброс отношения — оценка сверху долговременной стабильности рабочего дозиметра; её можно перенести в бюджет неопределённости.</p></header>
-      <div class="field hs-beam-field"><label for="hs_check">Пучок и камеры</label><select id="hs_check"></select></div>
-      <div class="chart-box" id="hs-check-chart" data-i18n-skip></div>
-      <div class="chart-legend" id="hs-check-legend" data-i18n-skip></div>
-      <div class="hs-spc-summary" id="hs-check-summary" data-i18n-skip></div>
-      <div class="actions"><button type="button" id="hs-check-unc">Перенести в бюджет неопределённости</button><button type="button" id="hs-check-csv">Выгрузить проверки в CSV</button></div>
+        <p class="hint">Долговременную стабильность дозиметра проверяют контрольным источником или сравнением с другими камерами (TRS-398 Rev.1, разд. 4.4.2). Разброс проверок — оценка сверху долговременной стабильности рабочего дозиметра; её можно перенести в бюджет неопределённости.</p></header>
+      <div id="hs-pair-box">
+        <h3 class="hs-sub">Вторая камера</h3>
+        <p class="sub-hint">Проверки второй камерой (по желанию, во вкладке дозиметрии, раздел «Проверка дозиметра второй камерой»): отношение доз рабочей и второй камеры, (r − 1) в процентах, с центральной линией и границами ±2σ и ±3σ. Сдвиг отношения — изменилась одна из двух систем. Отсчёт начинается заново после смены электрометра или калибровочного коэффициента любой из камер.</p>
+        <div class="field hs-beam-field"><label for="hs_check">Пучок и камеры</label><select id="hs_check"></select></div>
+        <div class="chart-box" id="hs-check-chart" data-i18n-skip></div>
+        <div class="chart-legend" id="hs-check-legend" data-i18n-skip></div>
+        <div class="hs-spc-summary" id="hs-check-summary" data-i18n-skip></div>
+        <div class="actions"><button type="button" id="hs-check-unc">Перенести в бюджет неопределённости</button><button type="button" id="hs-check-csv">Выгрузить проверки в CSV</button></div>
+      </div>
+      <div id="hs-src-box">
+        <h3 class="hs-sub"><button type="button" class="term" data-term="checksrc">Контрольный источник ⁹⁰Sr</button></h3>
+        <p class="sub-hint">Показание камеры в контрольном устройстве с поправкой на T, P и распад ⁹⁰Sr сравнивается с исходным значением после калибровки. Исходное значение, устройство и допуск — в «Оборудовании», в карточке камеры.</p>
+        <div class="grid">
+          <div class="field"><label for="hs_cs_chamber">Камера</label><select id="hs_cs_chamber"></select></div>
+          <div class="field"><label for="hs_cs_el">Электрометр</label><select id="hs_cs_el"></select></div>
+          <div class="field"><label for="hs_cs_date">Дата проверки</label><input type="date" id="hs_cs_date"></div>
+          <div class="field"><label for="hs_cs_T">Температура воздуха, °C</label><input type="text" id="hs_cs_T" class="num" inputmode="decimal"></div>
+          <div class="field"><label for="hs_cs_P">Давление</label><div class="inline"><input type="text" id="hs_cs_P" class="num" inputmode="decimal"><select id="hs_cs_P_unit" aria-label="Единица давления"><option value="kPa">кПа</option><option value="hPa">гПа (мбар)</option><option value="mmHg">мм рт. ст.</option></select></div></div>
+          <div class="field"><label for="hs_cs_M">Показания, нКл</label><input type="text" id="hs_cs_M" inputmode="decimal" placeholder="через пробел"></div>
+          <div class="field"><label for="hs_cs_staff">Сотрудник</label><input type="text" id="hs_cs_staff"></div>
+        </div>
+        <div id="hs-cs-result" data-i18n-skip></div>
+        <div class="actions"><button type="button" class="primary" id="hs-cs-save">Записать проверку</button></div>
+        <div class="chart-box" id="hs-cs-chart" data-i18n-skip></div>
+        <div class="chart-legend" id="hs-cs-legend" data-i18n-skip></div>
+        <div class="hs-spc-summary" id="hs-cs-summary" data-i18n-skip></div>
+        <details class="jsb-more"><summary>Таблица проверок</summary><div class="table-wrap" id="hs-cs-table" data-i18n-skip></div></details>
+        <div class="actions"><button type="button" id="hs-cs-unc">Перенести в бюджет неопределённости</button></div>
+      </div>
     </section>
     <section class="step hs-beam" aria-labelledby="hs-s8" id="hs-plates-sec" hidden>
       <header><span class="step-no">8</span><h2 id="hs-s8">Проверки в пластинах</h2>
@@ -4223,6 +4247,6 @@
   <div class="dlg-body" id="kv-din-body"></div>
 </dialog>
 
-<script type="module" src="src/ui/app.js?v=0.83.0"></script>
+<script type="module" src="src/ui/app.js?v=0.84.0"></script>
 </body>
 </html>

@@ -309,6 +309,11 @@ export function normalizeJournal(obj) {
     .filter((p) => p && typeof p === 'object')
     .map((p) => withId({ ...p, M: arr(p.M), summary: { ...(p.summary || {}) }, binding: { ...(p.binding || {}) } }, 'p'))
     .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  // проверки камер МВ контрольным источником ⁹⁰Sr (core/check-source.js, с 0.84.0)
+  j.sourceChecks = arr(obj.sourceChecks)
+    .filter((x) => x && typeof x === 'object')
+    .map((x) => withId({ ...x, summary: { ...(x.summary || {}) } }, 'sc'))
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
   // записи рентгенотерапевтических аппаратов (core/kv-records.js, с 0.46.0): измерение аппарата в один день — вкладка kV и итоги
   j.kvRecords = arr(obj.kvRecords)
     .filter((r) => r && typeof r === 'object')

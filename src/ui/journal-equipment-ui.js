@@ -28,6 +28,7 @@ import { HALF_LIVES, WELL_CHAMBERS, WELL_OTHER } from '../core/brachy-data.js';
 import { STRENGTH_UNITS, ACTIVITY_UNITS, GAMMA_UNITS, WELL_N_UNITS } from '../core/brachy.js';
 import { newBrachySource, newBrachyCertRow, normalizeBrachyMachine, normalizeBrachyCert, findWellChamber, isWellModel, SOURCE_MODELS, sourceText, sourceOn } from '../core/brachy-journal.js';
 import { tipAttr } from './brachy-tips.js';
+import { checkSourceOf, CS_TOL_DEFAULT } from '../core/check-source.js';
 import { getMyChambers } from './store.js';
 import { $, esc, fmt, makeStatus, armButton, notifyUpdate, today, richText, currentProtocol, plainSymbols } from './common.js';
 import { localizeDecimals } from './i18n.js';
@@ -153,7 +154,8 @@ function usedInRecords(j, key, id) {
   return (j.sessions || []).some((s) => (s.beams || []).some((b) => b[key] === id) || (s.checks || []).some((c) => c[key] === id || (key === 'chamberId' && c.summary?.workChamberId === id)))
     || (j.plateChecks || []).some((p) => p.binding?.[key] === id)
     || kvEquipUsed(j, key, id)
-    || (j.brachyRecords || []).some((r) => r[key] === id || (key === 'chamberId' && r.refChamberId === id));
+    || (j.brachyRecords || []).some((r) => r[key] === id || (key === 'chamberId' && r.refChamberId === id))
+    || (j.sourceChecks || []).some((r) => r[key] === id);
 }
 const RECORDS_TITLE = () => L('Есть в записях журнала: записи ссылаются на эту запись оборудования (протокол, карты пар камер)', 'Used in journal records: they refer to this equipment entry (report, chamber pair charts)');
 
@@ -442,7 +444,8 @@ function chamberCard(c, j = getJournal()) {
     <div class="grid">
       ${certMetaFields(j, c, 'mv')}
     </div>
-    ${certTools(j, c, 'mv')}</div>` : ''}
+    ${certTools(j, c, 'mv')}
+    ${checkSourceBlock(c)}</div>` : ''}
     ${use.kv ? `<div data-cert-pane="kv"${mv && pane !== 'kv' ? ' hidden' : ''}>${kvCertBlock(j, c)}</div>` : ''}
     ${well ? brachyCertBlock(j, c) : ''}
     <div class="grid">
@@ -450,6 +453,22 @@ function chamberCard(c, j = getJournal()) {
     </div>
     <div class="row-tools">${retireButton('chamber', c)}<button type="button" class="link-btn danger" data-del="chamber:${esc(c.id)}"${usedInRecords(j, 'chamberId', c.id) ? ` disabled title="${esc(RECORDS_TITLE())}"` : ''}>${esc(L('Удалить камеру', 'Delete chamber'))}</button></div>
   </div>`;
+}
+
+/** Контрольный источник ⁹⁰Sr камеры МВ (с 0.84.0, core/check-source.js): устройство, исходное значение, допуск. */
+function checkSourceBlock(c) {
+  const k = 'chamber';
+  const cs = checkSourceOf(c);
+  const fid = (key) => fieldId(k, c.id, `checkSource.${key}`);
+  return `<h4 class="sub-h">${tip('cs_ref', L('Контрольный источник ⁹⁰Sr', '⁹⁰Sr check source'))}</h4>
+    <p class="sub-hint">${esc(L('По желанию. Исходное значение — показание камеры в контрольном устройстве сразу после калибровки, приведённое к T₀ и P₀ свидетельства (у PTW — в свидетельстве камеры). Проверки вносятся в «Журнале и трендах», раздел «Контроль дозиметра»: показание с поправкой на T, P и распад ⁹⁰Sr сравнивается с исходным.', 'Optional. The reference value is the chamber reading in the check device right after calibration, corrected to T₀ and P₀ of the certificate (PTW gives it in the chamber certificate). Checks are entered in Journal and trends, Dosimeter check section: the reading corrected for T, P and ⁹⁰Sr decay is compared with the reference.'))}</p>
+    <div class="grid">
+      ${field(L('Устройство', 'Device'), input(k, c.id, 'checkSource.model', cs.model, { placeholder: 'PTW T48010' }), { forId: fid('model') })}
+      ${field(L('Заводской № устройства', 'Device serial No.'), input(k, c.id, 'checkSource.serial', cs.serial), { forId: fid('serial') })}
+      ${field(tip('cs_ref', L('Исходное значение, нКл', 'Reference value, nC')), input(k, c.id, 'checkSource.ref', cs.ref, { num: true }), { forId: fid('ref'), sub: L('за то же время накопления, что и при проверках', 'over the same collection time as in the checks') })}
+      ${field(L('Дата исходного значения', 'Reference value date'), input(k, c.id, 'checkSource.refDate', cs.refDate, { type: 'date' }), { forId: fid('refDate'), sub: L('от неё считается распад ⁹⁰Sr (T½ 28,80 года)', '⁹⁰Sr decay is counted from it (T½ 28.80 years)') })}
+      ${field(tip('cs_tol', L('Допуск, %', 'Tolerance, %')), input(k, c.id, 'checkSource.tol', cs.tol, { num: true, placeholder: String(CS_TOL_DEFAULT) }), { forId: fid('tol'), sub: L('допуск отделения; пусто — 1 %', 'department tolerance; blank: 1 %') })}
+    </div>`;
 }
 
 // ------------------------------------------------------------ брахитерапия (с 0.75.0)

@@ -343,16 +343,18 @@ export function renderChecks(j, machineId, key) {
   // раздел виден всегда (номера разделов не скачут); без проверок — одна строка вместо списка, карты и кнопок
   const sec = $('#hs-check-sec');
   sec.hidden = false;
-  let none = sec.querySelector('.hs-none');
+  // проверки второй камерой — в своём блоке раздела (с 0.84.0 рядом — контрольный источник)
+  const box = $('#hs-pair-box');
+  let none = box.querySelector('.hs-none');
   if (!none) {
     none = document.createElement('p');
     none.className = 'chart-empty hs-none';
     none.setAttribute('data-i18n-skip', '');
-    sec.querySelector('header').after(none);
+    box.querySelector('h3').after(none);
   }
   none.textContent = L('Проверок второй камерой у этого аппарата пока нет: они записываются из вкладки дозиметрии, раздел «Проверка дозиметра второй камерой».', 'There are no second-chamber checks for this machine yet: they are recorded from a dosimetry tab, section "Dosimeter check with a second chamber".');
   none.hidden = !!pairs.length;
-  for (const el of sec.querySelectorAll(':scope > :not(header):not(.hs-none)')) el.hidden = !pairs.length;
+  for (const el of box.querySelectorAll(':scope > :not(h3):not(.hs-none)')) el.hidden = !pairs.length;
   if (!pairs.length) return null;
   const pair = pairs.find((p) => p.key === key) ?? pairs[0];
   const sel = $('#hs_check');

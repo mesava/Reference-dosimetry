@@ -193,6 +193,20 @@ export const TERMS_EN = {
 <p class="src">TRS-398 Rev.1, Sects 6.3 and 7.3 (quality indices); AAPM MPPG 8.b (Krauss R F et al., J Appl Clin Med Phys 2023, 24:e14160), Table 4; AAPM TG-142 (Klein E E et al., Med Phys 2009, 36:4197), Table III.</p>`,
   },
 
+  checksrc: {
+    title: '⁹⁰Sr check source: chamber check between calibrations',
+    html: `
+<p>The chamber with its electrometer is checked in a check device with a ⁹⁰Sr source (e.g. PTW T48010, T48012): the source irradiates the chamber in the same position each time, and the reading is compared with the reference. This shows whether the response of the chamber, cable and electrometer has changed since the calibration, before the change reaches the beam doses.</p>
+<ul>
+<li><b>Reference value</b> M<sub>ref</sub>: the reading right after the chamber calibration, corrected to T<sub>0</sub>, P<sub>0</sub> of the certificate; PTW gives it in the chamber certificate. It is set in Equipment, in the chamber card, with its date. After a new calibration it is determined anew, and the check series starts a new count.</li>
+<li><b>Check reading</b>: M = M̄·k<sub>TP</sub>·k<sub>elec</sub>, k<sub>TP</sub> = (273.15 + T)/(273.15 + T<sub>0</sub>)·P<sub>0</sub>/P (TRS-398 Rev.1, Eq. 10). T is the air temperature at the device after equilibration.</li>
+<li><b>Expected</b>: M<sub>exp</sub> = M<sub>ref</sub>·2<sup>−Δt/T½</sup>, T<sub>½</sub>(⁹⁰Sr) = 28.80 years (TRS-492, Table 3): the reading falls by about 2.4% per year.</li>
+<li><b>Deviation</b> = (M/M<sub>exp</sub> − 1)·100%; the tolerance is the department tolerance (1% by default). The control chart of the series shows a shift before it exceeds the tolerance.</li>
+</ul>
+<p>The scatter of the checks in the current count is an upper estimate of the long-term stability of the dosimeter (it includes the source setup repeatability); from five checks it can be transferred to the uncertainty budget.</p>
+<p class="src">IAEA TRS-398 Rev.1, Sec. 4.4.2 (long-term stability, check source), Eq. 10; IAEA TRS-492 (2023), Table 3 (T<sub>½</sub>).</p>`,
+  },
+
   ndw: {
     title: 'N<sub>D,w</sub> — chamber calibration coefficient',
     html: `

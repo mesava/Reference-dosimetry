@@ -112,6 +112,7 @@ const PART = {
   sessions: () => L('запись журнала', 'journal record'),
   plateChecks: () => L('проверка в пластинах', 'plate check'),
   kvRecords: () => L('запись kV', 'kV record'),
+  sourceChecks: () => L('проверка контрольным источником', 'check-source check'),
 };
 
 /** Название элемента журнала для текста конфликта. */
