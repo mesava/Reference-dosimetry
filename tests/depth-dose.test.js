@@ -1,6 +1,6 @@
 // Лист «Глубинная доза» (0.85.0): параметры кривой из файла сканера, базовая кривая пучка и её замена (прежняя база —
 // параметрами), измерения с изменением от базы (PDD(10) — %, R50 — мм; допуски MPPG 8.b и TG-142), TPR20,10 по
-// сноске 36 TRS-398 Rev.1 только при РИП 100 см, поле 10×10 и с выравнивающим фильтром, условия, ряд для тренда.
+// сноске 36 TRS-398 Rev.1 при РИП 100 см и поле 10×10 (у БВФ — ещё и оценка по PDD(10) для сравнения), условия, ряд для тренда.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { newJournal, normalizeJournal } from '../src/core/journal.js';
@@ -42,12 +42,23 @@ test('фотоны: d_max, PDD(10), PDD(20), PDD20,10 и TPR20,10 = 1,2661·PDD2
   close(a.params.ratio2010, D(200) / D(100), 1e-12);
   close(a.params.tpr2010, 1.2661 * (D(200) / D(100)) - 0.0595, 1e-12);
   close(a.params.zmaxCm * 10, Math.round(zmax), 1e-9);
-  // не РИП 100 или не 10×10, или БВФ — TPR20,10 не считается, с пояснением
-  for (const c of [photonCurve(0.005, { ssd: 90 }), photonCurve(0.005, { field: 5 }), photonCurve(0.005, { fff: true })]) {
+  assert.equal(a.params.tpr10fff, undefined, 'у пучка с фильтром оценки по PDD(10) нет');
+  // не РИП 100 или не 10×10 — TPR20,10 не считается, с пояснением
+  for (const c of [photonCurve(0.005, { ssd: 90 }), photonCurve(0.005, { field: 5 })]) {
     const r = analyzeDepthCurve(c, 'photon');
     assert.ok(Number.isNaN(r.params.tpr2010));
-    assert.ok(r.messages.some((m) => /сноска 36|сноски 36/.test(m.text)));
+    assert.ok(r.messages.some((m) => /сноска 36/.test(m.text)));
   }
+  // БВФ (по файлу или по пучку журнала): обе формулы сноски 36 — по PDD20,10 и для сравнения по PDD(10)
+  for (const r of [analyzeDepthCurve(photonCurve(0.005, { fff: true }), 'photon'), analyzeDepthCurve(photonCurve(), 'photon', { fff: true })]) {
+    const p10 = r.params.pdd10;
+    close(r.params.tpr2010, 1.2661 * r.params.ratio2010 - 0.0595, 1e-12);
+    close(r.params.tpr10fff, -0.7898 + 0.0329 * p10 - 0.000166 * p10 * p10, 1e-12);
+    assert.equal(r.params.fff, true);
+    assert.ok(r.messages.some((m) => /БВФ[\s\S]*по PDD\(10\)/.test(m.text)));
+  }
+  // БВФ не при РИП 100 — ни одной оценки
+  assert.ok(Number.isNaN(analyzeDepthCurve(photonCurve(0.005, { fff: true, ssd: 90 }), 'photon').params.tpr10fff));
 });
 
 test('электроны: R50 по кривой дозы, по кривой ионизации — из I50 (ур. 37); z_ref = 0,6·R50 − 0,1', () => {

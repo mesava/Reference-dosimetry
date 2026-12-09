@@ -111,7 +111,8 @@ function paramRows() {
     ['pdd10', 'PDD(10)', 'pdd10', (v) => pct(v), 'pdd10Pct', (v) => (Number.isFinite(v) ? `${fmtSigned(v, 2)} ${L('п. п.', 'pp')}` : '—')],
     ['pdd20', 'PDD(20)', 'pdd20', (v) => pct(v), 'pdd20Pct', (v) => (Number.isFinite(v) ? `${fmtSigned(v, 2)} ${L('п. п.', 'pp')}` : '—')],
     ['ratio', 'PDD<sub>20,10</sub>', 'ratio2010', (v) => (Number.isFinite(v) ? fmt(v, 4) : '—'), 'ratioRel', (v) => (Number.isFinite(v) ? `${fmtSigned(v, 2)} %` : '—')],
-    ['tpr', 'TPR<sub>20,10</sub>', 'tpr2010', (v) => (Number.isFinite(v) ? fmt(v, 4) : '—'), '', null],
+    ['tpr', 'TPR<sub>20,10</sub>', 'tpr2010', (v) => (Number.isFinite(v) ? fmt(v, 4) : '—'), 'tprRel', (v) => (Number.isFinite(v) ? `${fmtSigned(v, 2)} %` : '—')],
+    ['tpr10', `TPR<sub>20,10</sub> ${esc(L('по PDD(10), БВФ', 'from PDD(10), FFF'))}`, 'tpr10fff', (v) => (Number.isFinite(v) ? fmt(v, 4) : '—'), '', null],
   ];
 }
 
@@ -245,9 +246,11 @@ function analyzedNow() {
   if (!loaded?.list?.length) return null;
   const item = loaded.list[loaded.index] ?? loaded.list[0];
   const quantity = isElectron() ? draft.quantity || item.curve.meta?.quantity || 'dose' : '';
-  const a = analyzeDepthCurve(item.curve, kind, { quantity });
+  // БВФ — по файлу или по признаку пучка журнала
+  const beam = current(getJournal()).beam;
+  const a = analyzeDepthCurve(item.curve, kind, { quantity, fff: !isElectron() && !!beam?.form?.meta_fff });
   if (a.error) return { error: a.error, item };
-  return { ...a, item, conditions: curveConditions(item.curve, a.quantity) };
+  return { ...a, item, conditions: { ...curveConditions(item.curve, a.quantity), fff: !!a.params.fff } };
 }
 
 function renderResult(j, c) {

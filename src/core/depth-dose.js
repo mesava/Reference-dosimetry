@@ -8,8 +8,10 @@
 //
 // Параметры (core/bd-analysis.js, pddParams):
 //  • фотоны — глубина максимума d_max, PDD(10), PDD(20), PDD20,10 = PDD(20)/PDD(10); при РИП 100 см и поле 10×10 —
-//    TPR20,10 = 1,2661·PDD20,10 − 0,0595 (TRS-398 Rev.1, разд. 6.3.1, сноска 36; только для пучков с выравнивающим
-//    фильтром — для БВФ соотношение не установлено);
+//    TPR20,10 = 1,2661·PDD20,10 − 0,0595 (TRS-398 Rev.1, разд. 6.3.1, сноска 36). Формулы сноски выведены для пучков
+//    с выравнивающим фильтром; для БВФ их «можно с известной долей точности» применять ([147] там же), поэтому у БВФ
+//    дополнительно, для сравнения, — TPR20,10 = −0,7898 + 0,0329·PDD(10) − 0,000166·PDD(10)² (та же сноска 36;
+//    только для оценки соотношения, не для калибровки пучка);
 //  • электроны — R90, R80, R50, практический пробег R_p и z_ref = 0,6·R50 − 0,1 (TRS-398 Rev.1, разд. 7.2, ур. 39);
 //    по кривой ионизации R50 — из I50 (ур. 37), R90, R80 и R_p тогда относятся к ионизации.
 // Показатель для допуска (изменение от базы, ежегодная проверка; те же наборы, что у качества пучка по калибровкам,
@@ -27,6 +29,7 @@ import { machineOf, beamOf, beamKind, uid } from './journal.js';
 import { pddParams } from './bd-analysis.js';
 import { compareCurves } from './bd-compare.js';
 import { qualityTolSet, QUALITY_TOL_DEFAULT } from './journal-quality.js';
+import { tprFromPdd2010, tprEstimateFromPdd10 } from './trs398.js';
 
 /** Причины, по которым ставят или заменяют базовую кривую. */
 export const BASE_REASONS = {
@@ -111,8 +114,10 @@ export function fileDateIso(s) {
  * Параметры кривой. curve — из bd-import; kind — вид пучка; quantity — 'dose' | 'ionization' (электроны).
  * Возвращает { params, normalized, messages } или { error }.
  */
-export function analyzeDepthCurve(curve, kind, { quantity = '' } = {}) {
-  const meta = curve?.meta ?? {};
+export function analyzeDepthCurve(curve, kind, { quantity = '', fff = false } = {}) {
+  const meta0 = curve?.meta ?? {};
+  // БВФ — по файлу или по пучку журнала (признак «без выравнивающего фильтра» в «Оборудовании»)
+  const meta = { ...meta0, fff: !!meta0.fff || !!fff };
   const q = kind === 'electron' ? (quantity || meta.quantity || 'dose') : 'dose';
   const r = pddParams(curve?.points ?? [], { modality: kind === 'electron' ? 'electron' : 'photon', quantity: q });
   if (r.error) return { error: r.error };
@@ -121,15 +126,22 @@ export function analyzeDepthCurve(curve, kind, { quantity = '' } = {}) {
   if (kind === 'electron') {
     Object.assign(params, { quantity: q, r90Cm: r.r90Cm, r80Cm: r.r80Cm, r50Cm: r.r50Cm, i50Cm: r.i50Cm, rpCm: r.rpCm, zrefCm: r.zrefCm, r50Equation: r.r50Equation ?? '' });
   } else {
-    Object.assign(params, { pdd10: r.pdd10, pdd20: r.pdd20, ratio2010: r.ratio2010, tpr2010: NaN });
-    if (Number.isFinite(r.ratio2010) && isRefConditions(meta) && !meta.fff) params.tpr2010 = 1.2661 * r.ratio2010 - 0.0595;
-    else if (Number.isFinite(r.ratio2010)) {
-      messages.push({
-        level: 'info',
-        text: meta.fff
-          ? L('TPR20,10 по PDD20,10 не считается: соотношение сноски 36 TRS-398 Rev.1 — для пучков с выравнивающим фильтром', 'TPR20,10 is not derived from PDD20,10: the relation of footnote 36 of TRS-398 Rev.1 is for flattened beams')
-          : L('TPR20,10 по PDD20,10 считается только при РИП 100 см и поле 10×10 см (TRS-398 Rev.1, сноска 36)', 'TPR20,10 from PDD20,10 is derived only at SSD 100 cm and a 10×10 cm field (TRS-398 Rev.1, footnote 36)'),
-      });
+    Object.assign(params, { pdd10: r.pdd10, pdd20: r.pdd20, ratio2010: r.ratio2010, tpr2010: NaN, fff: meta.fff });
+    if (meta.fff) params.tpr10fff = NaN;
+    if (Number.isFinite(r.ratio2010) && isRefConditions(meta)) {
+      params.tpr2010 = tprFromPdd2010(r.ratio2010);
+      if (meta.fff && Number.isFinite(r.pdd10)) {
+        params.tpr10fff = tprEstimateFromPdd10(r.pdd10);
+        messages.push({
+          level: 'info',
+          text: L(
+            `Пучок БВФ: формулы сноски 36 TRS-398 Rev.1 выведены для пучков с выравнивающим фильтром и к БВФ применимы с известной долей точности. Для сравнения: TPR20,10 по PDD(10) = ${fmt4(params.tpr10fff)}, по PDD20,10 = ${fmt4(params.tpr2010)} (разница ${fmtSigned((params.tpr2010 / params.tpr10fff - 1) * 100)} %). Оценка по PDD(10) — только для сравнения, не для калибровки.`,
+            `FFF beam: the relations of footnote 36 of TRS-398 Rev.1 were derived for flattened beams and apply to FFF beams with limited accuracy. For comparison: TPR20,10 from PDD(10) = ${fmt4(params.tpr10fff)}, from PDD20,10 = ${fmt4(params.tpr2010)} (difference ${fmtSigned((params.tpr2010 / params.tpr10fff - 1) * 100)}%). The PDD(10) estimate is for comparison only, not for calibration.`,
+          ),
+        });
+      }
+    } else if (Number.isFinite(r.ratio2010)) {
+      messages.push({ level: 'info', text: L('TPR20,10 по кривой считается только при РИП 100 см и поле 10×10 см (TRS-398 Rev.1, сноска 36)', 'TPR20,10 from the curve is derived only at SSD 100 cm and a 10×10 cm field (TRS-398 Rev.1, footnote 36)') });
     }
   }
   return { params, normalized: r.normalized, messages, quantity: q };
@@ -175,10 +187,11 @@ export function compareWithBase(base, analyzed, conditions, kind, { tolKey = QUA
   const tol = depthTol(kind, tolKey);
   const dev = depthDeviation(kind, analyzed.params, base.params);
   const same = sameConditions(conditions, base.conditions);
+  const rel = (k) => (Number.isFinite(analyzed.params[k]) && base.params?.[k] ? (analyzed.params[k] / base.params[k] - 1) * 100 : NaN);
   const d = (k, f = 10) => (Number.isFinite(analyzed.params[k]) && Number.isFinite(base.params?.[k]) ? (analyzed.params[k] - base.params[k]) * f : NaN);
   const diffs = kind === 'electron'
     ? { r90Mm: d('r90Cm'), r80Mm: d('r80Cm'), r50Mm: d('r50Cm'), rpMm: d('rpCm'), zmaxMm: d('zmaxCm') }
-    : { zmaxMm: d('zmaxCm'), pdd10Pct: d('pdd10', 1), pdd20Pct: d('pdd20', 1), ratioRel: Number.isFinite(analyzed.params.ratio2010) && base.params?.ratio2010 ? (analyzed.params.ratio2010 / base.params.ratio2010 - 1) * 100 : NaN };
+    : { zmaxMm: d('zmaxCm'), pdd10Pct: d('pdd10', 1), pdd20Pct: d('pdd20', 1), ratioRel: rel('ratio2010'), tprRel: rel('tpr2010') };
   const ref = unpackCurve(base.curve);
   const evl = analyzed.normalized ?? [];
   let dd = null;
@@ -318,3 +331,4 @@ export function depthMessages(j, machineId, { tolKey = QUALITY_TOL_DEFAULT } = {
   return out;
 }
 const fmtSigned = (v) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(2).replace('.', ',')}`;
+const fmt4 = (v) => (Number.isFinite(v) ? v.toFixed(4).replace('.', ',') : '—');
