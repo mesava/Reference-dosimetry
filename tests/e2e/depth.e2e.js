@@ -196,8 +196,8 @@ test('профили: переключатель, база на ось, глуб
   const checked = await root.locator('[data-sc-show]:checked').count();
   assert.ok(checked >= 1);
   assert.equal(await root.locator('#sc-chart-legend .item').count(), checked);
-  assert.match(await root.locator('.sc-bases thead').innerText(), /полутень 80–20 %/i);
-  assert.match(await root.locator('.sc-bases tbody tr').first().innerText(), /\d,\d \/ \d,\d мм/);
+  assert.match(await root.locator('.sc-bases thead').innerText(), /Полутень\s*80–20 %/i);
+  assert.match(await root.locator('.sc-bases tbody tr').first().innerText(), /\d,\d \/ \d,\d/);
   await root.locator('[data-sc-show]:not(:checked)').first().click().catch(() => {});
   await root.locator('[data-sc-show]:checked').first().click();
   await page.waitForFunction(() => document.querySelectorAll('#sc-chart-legend .item').length === document.querySelectorAll('[data-sc-show]:checked').length);

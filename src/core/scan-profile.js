@@ -100,6 +100,8 @@ export function analyzeProfile(curve, { fff = false, oafXs = null, key = '' } = 
     unflatness: r.unflatness ?? NaN,
     slopeLeftPctPerMm: r.slopeLeftPctPerMm ?? NaN,
     slopeRightPctPerMm: r.slopeRightPctPerMm ?? NaN,
+    peakPositionMm: r.peakPositionMm ?? NaN,
+    ...(isFff ? { fieldRegionHalfMm: r.fieldRegionHalfMm ?? NaN, renormPct: Number.isFinite(r.renormFactor) ? 100 * r.renormFactor : NaN } : {}),
     oaf: oafAt(r.normalized, xs).map((p) => [p.x, Number.isFinite(p.oaf) ? p.oaf : null]),
   };
   return { params, normalized: r.normalized, messages: r.messages ?? [], axis: curve.kind, depthMm: curve.depthMm, key: key || keyOf(curve) };
@@ -130,7 +132,7 @@ export function compareProfile(base, analyzed, conditions, { tolKey = QUALITY_TO
   });
   const oafMaxPct = oafDevs.filter(Number.isFinite).reduce((m, v) => (!Number.isFinite(m) || Math.abs(v) > Math.abs(m) ? v : m), NaN);
   const d = (k) => (Number.isFinite(ap[k]) && Number.isFinite(bp[k]) ? ap[k] - bp[k] : NaN);
-  const diffs = { fieldWidthMm: d('fieldWidthMm'), centreMm: d('centreMm'), penumbraLeftMm: d('penumbraLeftMm'), penumbraRightMm: d('penumbraRightMm'), flatness: d('flatnessIec'), symmetry: d('symmetryIec'), unflatness: d('unflatness') };
+  const diffs = { fieldWidthMm: d('fieldWidthMm'), centreMm: d('centreMm'), penumbraLeftMm: d('penumbraLeftMm'), penumbraRightMm: d('penumbraRightMm'), flatness: d('flatnessIec'), symmetry: d('symmetryIec'), unflatness: d('unflatness'), peakPositionMm: d('peakPositionMm') };
   // допуск: OAF по набору; у TG-142 для пучков с фильтром — ещё неравномерность и симметрия
   const checks = [];
   if (Number.isFinite(oafMaxPct)) checks.push(Math.abs(oafMaxPct) <= tols.oafPct + 1e-9);

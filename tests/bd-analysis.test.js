@@ -117,9 +117,29 @@ test('профиль FFF: размер поля между точками пер
   near(r.renormFactor, 50 / r.inflectionPct, 1e-12);
   // неплоскостность D(0)/D(±40 мм)
   near(r.unflatness, 100 / fff(40), 1e-3);
-  near(r.slopeLeftPctPerMm, 0.4, 1e-3);
-  near(r.slopeRightPctPerMm, -0.4, 1e-3);
+  // наклон — по перенормированному профилю (Fogliata 2012, ур. 3): 0,4 %/мм × множитель перенормировки
+  near(r.slopeLeftPctPerMm, 0.4 * r.renormFactor, 1e-3);
+  near(r.slopeRightPctPerMm, -0.4 * r.renormFactor, 1e-3);
+  // область поля — 80 % размера при стороне ≥ 10 см; симметричный профиль: симметрия 100 %, пик на оси
+  near(r.fieldRegionHalfMm, 0.4 * r.fieldWidthMm, 1e-9);
+  near(r.symmetryIec, 100, 1e-6);
+  near(r.peakPositionMm, 0, 1e-3);
   assert.ok(r.penumbraLeftMm > 0 && r.penumbraLeftMm < 10);
+});
+
+test('профиль FFF: положение пика (Fogliata 2012, ур. 4–5) и симметрия в области поля; поле < 10 см — без наклона', () => {
+  // пик сдвинут на +2 мм, края на месте: прямые наклона пересекаются в x = 2 мм, симметрия > 100 %
+  const shifted = (x) => (100 - 0.4 * Math.abs(x - 2)) * 0.5 * (erf((50 - x) / 3) + erf((50 + x) / 3));
+  const r = profileParams(grid(-90, 90, 0.5, shifted), { fff: true });
+  near(r.peakPositionMm, 2, 0.05);
+  assert.ok(r.symmetryIec > 101);
+  // поле 6 см: область поля — 60 %, наклона и пика нет
+  const small = (x) => (100 - 0.4 * Math.abs(x)) * 0.5 * (erf((30 - x) / 3) + erf((30 + x) / 3));
+  const s6 = profileParams(grid(-90, 90, 0.5, small), { fff: true });
+  near(s6.fieldRegionHalfMm, 0.3 * s6.fieldWidthMm, 1e-9);
+  near(s6.unflatness, 100 / small(0.3 * s6.fieldWidthMm), 2e-3);
+  assert.ok(!Number.isFinite(s6.slopeLeftPctPerMm) && !Number.isFinite(s6.peakPositionMm));
+  assert.ok(s6.messages.some((m) => /наклон и положение пика не считаются/.test(m.text)));
 });
 
 test('interp: линейно внутри, NaN снаружи', () => {

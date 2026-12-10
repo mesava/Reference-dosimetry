@@ -9,7 +9,13 @@
 //  • Пучки без выравнивающего фильтра (FFF): Fogliata A. et al., Med. Phys. 39, 6455 (2012); Pönisch F. et al.,
 //    Med. Phys. 33, 1738 (2006); IAEA TRS-483 (2017), разд. 2.2.3: размер поля — между точками перегиба
 //    (наибольшего градиента); профиль перенормируется так, чтобы в точке перегиба было 50 %, полутень 80–20 % —
-//    по перенормированному профилю; «неплоскостность» (unflatness) — D(0)/D(±0,8·F/2).
+//    по перенормированному профилю (перенормировка по точке перегиба — Pönisch 2006; у Fogliata 2012/2016 —
+//    табличный множитель, совмещающий БВФ с профилем пучка с фильтром).
+//    Fogliata 2012, разд. II.D: «область поля» — 80 % размера поля при стороне ≥ 10 см, 60 % при < 10 см (табл. III);
+//    неплоскостность (ур. 2) — D(0)/D на краю области поля (среднее слева и справа); наклон (ур. 3) — между точками
+//    1/3 и 2/3 полуширины, по перенормированному профилю, %/мм, только при стороне ≥ 10 см (разд. II.D.3; Fogliata
+//    2016, разд. 3.A); положение пика (ур. 4, 5) — точка пересечения прямых наклона слева и справа, мм; симметрия
+//    (разд. II.D.5, ур. 6a) — как у пучков с фильтром, наибольшее D(x)/D(−x), но в области поля.
 //  • Электроны: TRS-398 Rev.1, разд. 7.2 и 7.7 — R50 — глубина 50 % дозы на спаде (по кривой ДОЗЫ). По кривой
 //    ИОНИЗАЦИИ получается R50,ion (I50), а R50 = 1,029·I50 − 0,06 (I50 ≤ 10 г/см²) или 1,059·I50 − 0,37
 //    (TRS-398, ур. 37); I50 никогда не выдаётся за R50. z_ref = 0,6·R50 − 0,1 (TRS-398, ур. 39).
@@ -240,13 +246,30 @@ export function profileParams(points, { fff = false } = {}) {
   out.penumbraRightMm = r20 - r80;
   if (fff) {
     const half = out.fieldWidthMm / 2;
-    const xl = out.centreMm - 0.8 * half;
-    const xr = out.centreMm + 0.8 * half;
+    // область поля (Fogliata 2012, табл. III): 80 % размера поля при стороне ≥ 10 см, 60 % — при меньшей
+    const big = out.fieldWidthMm >= 95; // сторона поля ≥ 10 см (с запасом на ширину по точкам перегиба)
+    const region = (big ? 0.8 : 0.6) * half;
+    out.fieldRegionHalfMm = region;
+    const xl = out.centreMm - region;
+    const xr = out.centreMm + region;
     out.unflatness = 100 / ((interp(norm, xl) + interp(norm, xr)) / 2);
-    // наклон (Fogliata 2012): между точками 1/3 и 2/3 полуширины, %/мм, по каждой стороне
-    const s = (a, b) => (interp(norm, b) - interp(norm, a)) / (b - a);
-    out.slopeLeftPctPerMm = s(out.centreMm - (2 / 3) * half, out.centreMm - (1 / 3) * half);
-    out.slopeRightPctPerMm = s(out.centreMm + (1 / 3) * half, out.centreMm + (2 / 3) * half);
+    out.symmetryIec = symmetryIn(norm, region).sym;
+    // наклон и положение пика — по перенормированному профилю, только при стороне поля ≥ 10 см
+    if (big) {
+      const ln = (a, b) => {
+        const ya = interp(scaled, a);
+        const yb = interp(scaled, b);
+        const k = (yb - ya) / (b - a);
+        return { k, i: ya - k * a };
+      };
+      const lft = ln(out.centreMm - (2 / 3) * half, out.centreMm - (1 / 3) * half);
+      const rgt = ln(out.centreMm + (1 / 3) * half, out.centreMm + (2 / 3) * half);
+      out.slopeLeftPctPerMm = lft.k;
+      out.slopeRightPctPerMm = rgt.k;
+      out.peakPositionMm = Math.abs(rgt.k - lft.k) > 1e-9 ? (lft.i - rgt.i) / (rgt.k - lft.k) : NaN;
+    } else {
+      add('info', L('поле БВФ меньше 10 см: наклон и положение пика не считаются (Fogliata 2012, разд. II.D.3)', 'FFF field smaller than 10 cm: slope and peak position are not computed (Fogliata 2012, sect. II.D.3)'));
+    }
     return out;
   }
   const hw = iecFlatHalfWidth(out.fieldWidthMm);
@@ -260,16 +283,22 @@ export function profileParams(points, { fff = false } = {}) {
   const dmin = Math.min(...inside.map((p) => p.y));
   out.flatnessIec = (100 * dmax) / dmin;
   out.flatnessVar = (100 * (dmax - dmin)) / (dmax + dmin);
-  let sym = 100;
-  let pd = 0;
-  for (const p of inside) {
-    if (p.x <= 0) continue;
-    const m = interp(norm, -p.x);
-    if (!Number.isFinite(m)) continue;
-    sym = Math.max(sym, (100 * Math.max(p.y, m)) / Math.min(p.y, m));
-    pd = Math.max(pd, Math.abs(p.y - m));
-  }
+  const { sym, pd } = symmetryIn(norm, hw);
   out.symmetryIec = sym;
   out.symmetryPointDiff = pd;
   return out;
+}
+
+/** Симметрия: наибольшее D(x)/D(−x), % (и наибольшая разность точек), по точкам |x| ≤ hw относительно оси файла. */
+function symmetryIn(norm, hw) {
+  let sym = 100;
+  let pd = 0;
+  for (const p of norm) {
+    if (p.x <= 0 || p.x > hw + 1e-9) continue;
+    const m = interp(norm, -p.x);
+    if (!Number.isFinite(m) || !(m > 0) || !(p.y > 0)) continue;
+    sym = Math.max(sym, (100 * Math.max(p.y, m)) / Math.min(p.y, m));
+    pd = Math.max(pd, Math.abs(p.y - m));
+  }
+  return { sym, pd };
 }

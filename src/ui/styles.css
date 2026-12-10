@@ -2021,11 +2021,12 @@ table.kv-prot-sign tr.sig-cap td { padding: 1px 0 0; font-size: 10.5px; color: v
 .depth .sc-bases td.sc-show { text-align: center; }
 .depth .sc-bases td.sc-show input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); cursor: pointer; }
 .depth .sc-bases tr.sc-shown td { background: color-mix(in srgb, var(--accent) 5%, transparent); }
-.depth .sc-bases td.v, .depth .sc-bases th.v { white-space: nowrap; }
+.depth .sc-bases td.v { white-space: nowrap; }
 .depth .sc-bases .sc-key { display: block; font-weight: 500; }
 .depth .sc-bases .sc-meta { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
 .depth .sc-bases th { vertical-align: bottom; white-space: normal; }
-.depth .sc-bases td:nth-child(2) { min-width: 170px; }
+.depth .sc-bases td:nth-child(2) { min-width: 150px; }
 .depth .sc-bases td { vertical-align: top; }
 .depth .sc-bases .sc-base-del { display: inline-block; margin-top: 4px; padding: 0; font-size: 13px; }
 .depth .sc-bases .sc-key { font-weight: 600; }
+.depth .sc-bases .sc-th-sub { display: block; margin-top: 1px; font: 400 11px var(--font-body); text-transform: none; letter-spacing: 0; white-space: nowrap; }

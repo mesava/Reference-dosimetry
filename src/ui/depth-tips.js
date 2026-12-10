@@ -9,6 +9,8 @@ const MPPG = () => L('AAPM MPPG 8.b (Krauss et al. 2023), табл. 4', 'AAPM MP
 const TG142 = () => L('AAPM TG-142 (Klein et al. 2009), табл. III', 'AAPM TG-142 (Klein et al. 2009), Table III');
 const TG142S = () => L('AAPM TG-142 (Klein et al. 2009), табл. II и III', 'AAPM TG-142 (Klein et al. 2009), Tables II and III');
 const FOG = () => L('Fogliata et al. 2012, Med. Phys. 39 6455 (профили БВФ)', 'Fogliata et al. 2012, Med. Phys. 39 6455 (FFF profiles)');
+const FOG16 = () => L('Fogliata et al. 2016, Med. Phys. 43 205 (TrueBeam и Versa HD)', 'Fogliata et al. 2016, Med. Phys. 43 205 (TrueBeam and Versa HD)');
+const PON = () => 'Pönisch et al. 2006, Med. Phys. 33 1738';
 
 const TIPS = {
   zmax: () => L(
@@ -65,8 +67,8 @@ const TIPS = {
   ),
   // ------------------------------------------------------------ профили (с 0.86.0)
   width: () => L(
-    pop('Размер поля', ['Расстояние между точками 50 % профиля, нормированного на значение на оси (поле с выравнивающим фильтром). У пучков БВФ — между точками перегиба краёв (наибольший градиент), после перенормировки профиля так, что в них 50 %.'], `IEC 60976:2007, разд. 9; ${FOG()}.`),
-    pop('Field size', ['Distance between the 50% points of the profile normalized to the axis value (flattened beam). For FFF beams, between the inflection points of the edges (largest gradient), after renormalizing the profile so that they are at 50%.'], `IEC 60976:2007, Sec. 9; ${FOG()}.`),
+    pop('Размер поля', ['Расстояние между точками 50 % профиля, нормированного на значение на оси (поле с выравнивающим фильтром). У пучков БВФ — между точками перегиба краёв (наибольший градиент), после перенормировки профиля так, что в них 50 % (по Pönisch 2006; у Fogliata — табличный множитель, совмещающий профиль БВФ с профилем пучка с фильтром).'], `IEC 60976:2007, разд. 9; ${PON()}; ${FOG()}.`),
+    pop('Field size', ['Distance between the 50% points of the profile normalized to the axis value (flattened beam). For FFF beams, between the inflection points of the edges (largest gradient), after renormalizing the profile so that they are at 50% (per Pönisch 2006; Fogliata uses a tabulated factor matching the FFF profile to the flattened one).'], `IEC 60976:2007, Sec. 9; ${PON()}; ${FOG()}.`),
   ),
   centre: () => L(
     pop('Центр поля', ['Середина между краями поля относительно оси профиля в файле (x = 0). Смещение показывает сдвиг поля (диафрагмы, МЛК) или установки фантома.'], 'IEC 60976:2007, разд. 9.'),
@@ -81,16 +83,20 @@ const TIPS = {
     pop('Flatness', ['D<sub>max</sub>/D<sub>min</sub>·100% in the flattened area: half-width F/2 − d<sub>m</sub>, where d<sub>m</sub> = 1 cm for 5–10 cm fields, 0.1·F for 10–30 cm, 3 cm above 30 cm. Not defined below 5 cm and for FFF beams. Per TG-142 the change from baseline is at most 1% (annually).'], `IEC 60976:2007, Sec. 9; ${TG142()}.`),
   ),
   symmetry: () => L(
-    pop('Симметрия', ['Наибольшее отношение D(x)/D(−x)·100 % для симметричных точек выровненной области. По TG-142 изменение от базы — не больше ±1 % (ежегодно).'], `IEC 60976:2007, разд. 9; ${TG142()}.`),
-    pop('Symmetry', ['Largest ratio D(x)/D(−x)·100% for symmetric points of the flattened area. Per TG-142 the change from baseline is at most ±1% (annually).'], `IEC 60976:2007, Sec. 9; ${TG142()}.`),
+    pop('Симметрия', ['Наибольшее отношение D(x)/D(−x)·100 % для симметричных точек выровненной области. По TG-142 изменение от базы — не больше ±1 % (ежегодно). У пучков БВФ — то же отношение, но в «области поля»: 80 % размера поля при стороне от 10 см, 60 % — при меньшей (Fogliata 2012, разд. II.D.5, ур. 6a); допуска для БВФ нет — справочно.'], `IEC 60976:2007, разд. 9; ${TG142()}; ${FOG()}.`),
+    pop('Symmetry', ['Largest ratio D(x)/D(−x)·100% for symmetric points of the flattened area. Per TG-142 the change from baseline is at most ±1% (annually). For FFF beams, the same ratio within the “field region”: 80% of the field size for sides of 10 cm and more, 60% below (Fogliata 2012, Sec. II.D.5, Eq. 6a); no tolerance for FFF, for reference.'], `IEC 60976:2007, Sec. 9; ${TG142()}; ${FOG()}.`),
   ),
   unflatness: () => L(
-    pop('Неплоскостность (БВФ)', ['D(0)/D(±0,8·F/2) — отношение дозы на оси к средней дозе в точках на 80 % полуширины поля. Описывает «купол» профиля пучка без выравнивающего фильтра.'], `${FOG()}.`),
-    pop('Unflatness (FFF)', ['D(0)/D(±0.8·F/2): the ratio of the axis dose to the mean dose at 80% of the field half-width. Describes the dome of a beam without a flattening filter.'], `${FOG()}.`),
+    pop('Неплоскостность (БВФ)', ['Отношение дозы на оси к дозе на краю «области поля» (среднее слева и справа): 80 % размера поля при стороне от 10 см, 60 % — при меньшей. Описывает «купол» профиля пучка без выравнивающего фильтра; от нормировки профиля не зависит.'], `${FOG()}, ур. 2, табл. III; ${FOG16()}.`),
+    pop('Unflatness (FFF)', ['Ratio of the axis dose to the dose at the edge of the “field region” (mean of left and right): 80% of the field size for sides of 10 cm and more, 60% below. Describes the dome of a beam without a flattening filter; it does not depend on the profile normalization.'], `${FOG()}, Eq. 2, Table III; ${FOG16()}.`),
   ),
   slope: () => L(
-    pop('Наклон (БВФ)', ['Средний градиент профиля между 1/3 и 2/3 полуширины поля, %/мм, слева и справа. У симметричного профиля одинаков по модулю с обеих сторон.'], `${FOG()}.`),
-    pop('Slope (FFF)', ['Mean gradient of the profile between 1/3 and 2/3 of the field half-width, %/mm, left and right. For a symmetric profile it has the same magnitude on both sides.'], `${FOG()}.`),
+    pop('Наклон (БВФ)', ['Наклон прямой через точки профиля на 1/3 и 2/3 полуширины поля, %/мм, слева и справа, по перенормированному профилю (точки перегиба = 50 %). У симметричного профиля одинаков по модулю с обеих сторон. Считается только при стороне поля от 10 см: в меньших полях обе точки лежат на плоской вершине.'], `${FOG()}, ур. 3, разд. II.D.3; ${FOG16()}.`),
+    pop('Slope (FFF)', ['Slope of the line through the profile points at 1/3 and 2/3 of the field half-width, %/mm, left and right, on the renormalized profile (inflection points at 50%). For a symmetric profile it has the same magnitude on both sides. Computed only for field sides of 10 cm and more: in smaller fields both points lie on the flat top.'], `${FOG()}, Eq. 3, Sec. II.D.3; ${FOG16()}.`),
+  ),
+  peak: () => L(
+    pop('Положение пика (БВФ)', ['Точка пересечения прямых наклона слева и справа, мм от оси профиля в файле: x = (I<sub>Л</sub> − I<sub>П</sub>)/(S<sub>П</sub> − S<sub>Л</sub>), где S — наклоны, I — отрезки прямых на оси дозы. Показывает, куда направлен пучок; в идеале — на оси. Справочно, допуска нет. Только при стороне поля от 10 см.'], `${FOG()}, ур. 4–5; ${FOG16()}.`),
+    pop('Peak position (FFF)', ['Intersection of the left and right slope lines, mm from the profile axis in the file: x = (I<sub>L</sub> − I<sub>R</sub>)/(S<sub>R</sub> − S<sub>L</sub>), where S are the slopes and I the intercepts on the dose axis. Shows where the beam points; ideally on the axis. For reference, no tolerance. Only for field sides of 10 cm and more.'], `${FOG()}, Eqs. 4–5; ${FOG16()}.`),
   ),
   oaf: () => L(
     pop('Внеосевые отношения OAF', ['Доза в точке профиля в % к дозе на оси. Точки — как в MPPG 8.b для постоянства профиля: по две с каждой стороны — на границе центральных 80 % ширины поля (±0,4·F) и посередине между ней и осью (±0,2·F). Положения берутся по ширине поля базового профиля, чтобы каждое измерение сравнивалось в тех же точках. <b>Показатель для допуска</b>: наибольшее относительное изменение OAF от базы (OAF/OAF<sub>база</sub> − 1)·100 %; допуск 2 % (MPPG 8.b) или 1 % (TG-142).'], `${MPPG()}, D2; ${TG142S()}.`),
