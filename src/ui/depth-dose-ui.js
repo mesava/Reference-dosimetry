@@ -219,7 +219,11 @@ function beamCardHtml(c) {
 function profileBaseCardHtml(j, c) {
   const bases = Object.values(profileBasesOf(j, c.beam.id)).sort((a, b) => String(a.axis).localeCompare(String(b.axis)) || a.depthMm - b.depthMm);
   const hist = profileBaseHistory(j, c.beam.id);
-  const shape = (p) => (p.fff ? `${L('неплоскостность', 'unflatness')} ${fmt(p.unflatness, 3)}` : Number.isFinite(p.flatnessIec) ? `${pct(p.flatnessIec)} / ${pct(p.symmetryIec)}` : '—');
+  // у БВФ — неплоскостность и наклон (Fogliata 2012), у пучков с фильтром — неравномерность и симметрия (IEC 60976)
+  const anyFff = bases.some((b) => readParams(b.params).fff);
+  const num = (v, d) => (Number.isFinite(v) ? fmt(v, d) : '—');
+  const col1 = (p) => (p.fff ? num(p.unflatness, 3) : pct(p.flatnessIec));
+  const col2 = (p) => (p.fff ? `${num(p.slopeLeftPctPerMm, 2)} / ${num(p.slopeRightPctPerMm, 2)}` : pct(p.symmetryIec));
   const histHtml = hist.length
     ? `<details class="sc-hist"><summary>${esc(L(`Прежние базовые профили: ${hist.length}`, `Previous baseline profiles: ${hist.length}`))}</summary><div class="table-wrap"><table class="factors"><thead><tr><th>${esc(L('Ось, глубина и поле', 'Axis, depth and field'))}</th><th>${esc(L('Измерен', 'Measured'))}</th><th>${esc(L('Причина', 'Reason'))}</th><th>${esc(L('Заменён', 'Replaced'))}</th><th class="v">${esc(L('Размер поля', 'Field size'))}</th></tr></thead><tbody>${hist
         .map((h) => `<tr><td>${esc(keyText(h.key))}</td><td>${esc(fmtDate(h.date))}</td><td>${esc(baseReasonText(h.reason))}</td><td>${esc(fmtDate(String(h.replacedAt ?? '').slice(0, 10)))} · ${esc(baseReasonText(h.replacedBy))}</td><td class="v">${esc(cm(readParams(h.params).fieldWidthMm / 10, 2))}</td></tr>`)
@@ -232,15 +236,17 @@ function profileBaseCardHtml(j, c) {
       <p class="start-note">${esc(L('Базовых профилей у пучка ещё нет: загрузите файл ниже, выберите профиль и нажмите «Сделать базовым». База своя для каждой оси (поперёк, вдоль, диагональ), глубины и размера поля; обычно это профили приёмки или ввода в работу.', 'The beam has no baseline profiles yet: load a file below, pick a profile and press “Make it the baseline”. Each axis (crossline, inline, diagonal), depth and field size has its own baseline; usually these are the acceptance or commissioning profiles.'))}</p>${histHtml}</section>`;
   }
   return `<section class="start-card plates-card">${title}
-    <div class="table-wrap"><table class="factors sc-bases"><thead><tr><th class="sc-show-h"><span title="${esc(L('Показать на графике', 'Show on the chart'))}">${esc(L('График', 'Chart'))}</span></th><th>${esc(L('Профиль', 'Profile'))}</th><th class="v"><span${depthTip('width')}>${esc(L('Размер поля', 'Field size'))}</span></th><th class="v"><span${depthTip('penumbra')}>${esc(L('Полутень 80–20 %', 'Penumbra 80–20 %'))}</span><br><small>${esc(L('слева / справа', 'left / right'))}</small></th><th class="v"><span${depthTip('flatness')}>${esc(L('Неравномерность', 'Flatness'))}</span><br><small>${esc(L('/ симметрия', '/ symmetry'))}</small></th><th></th></tr></thead><tbody>${bases
+    <div class="table-wrap"><table class="factors sc-bases"><thead><tr><th class="sc-show-h"><span title="${esc(L('Показать на графике', 'Show on the chart'))}">${esc(L('График', 'Chart'))}</span></th><th>${esc(L('Профиль', 'Profile'))}</th><th class="v"><span${depthTip('width')}>${esc(L('Поле', 'Field'))}</span></th><th class="v"><span${depthTip('penumbra')}>${esc(L('Полутень 80–20 %, Л / П', 'Penumbra 80–20 %, L / R'))}</span></th>${anyFff
+      ? `<th class="v"><span${depthTip('unflatness')}>${esc(L('Неплоскостность', 'Unflatness'))}</span></th><th class="v"><span${depthTip('slope')}>${esc(L('Наклон Л / П', 'Slope L / R'))}</span>, <span class="nocase">%/${esc(L('мм', 'mm'))}</span></th>`
+      : `<th class="v"><span${depthTip('flatness')}>${esc(L('Неравномерность', 'Flatness'))}</span></th><th class="v"><span${depthTip('symmetry')}>${esc(L('Симметрия', 'Symmetry'))}</span></th>`}</tr></thead><tbody>${bases
       .map((b) => {
         const p = readParams(b.params);
         const on = shown.includes(b.key);
         const meta = `${fmtDate(b.date)} · ${baseReasonText(b.reason)} · ${conditionsText(b.conditions, { noField: true })}${b.file ? ` · «${b.file}»` : ''}`;
-        return `<tr${on ? ' class="sc-shown"' : ''}><td class="sc-show"><input type="checkbox" data-sc-show="${esc(b.key)}" aria-label="${esc(L(`Показать на графике: ${keyText(b.key)}`, `Show on the chart: ${keyText(b.key)}`))}"${on ? ' checked' : ''}></td><td><b class="sc-key">${esc(keyText(b.key))}</b><span class="sc-meta">${esc(meta)}</span></td><td class="v">${esc(cm(p.fieldWidthMm / 10, 2))}</td><td class="v">${esc(`${mmAbs(p.penumbraLeftMm)} / ${mmAbs(p.penumbraRightMm)}`)}</td><td class="v">${esc(shape(p))}</td><td><button type="button" class="link-btn danger" data-dd-base-del="${esc(b.key)}">${esc(L('Удалить', 'Delete'))}</button></td></tr>`;
+        return `<tr${on ? ' class="sc-shown"' : ''}><td class="sc-show"><input type="checkbox" data-sc-show="${esc(b.key)}" aria-label="${esc(L(`Показать на графике: ${keyText(b.key)}`, `Show on the chart: ${keyText(b.key)}`))}"${on ? ' checked' : ''}></td><td><b class="sc-key">${esc(keyText(b.key))}</b><span class="sc-meta">${esc(meta)}</span><button type="button" class="link-btn danger sc-base-del" data-dd-base-del="${esc(b.key)}">${esc(L('Удалить базу', 'Delete the baseline'))}</button></td><td class="v">${esc(cm(p.fieldWidthMm / 10, 2))}</td><td class="v">${esc(`${num(p.penumbraLeftMm, 1)} / ${num(p.penumbraRightMm, 1)} ${L('мм', 'mm')}`)}</td><td class="v">${esc(col1(p))}</td><td class="v">${esc(col2(p))}</td></tr>`;
       })
       .join('')}</tbody></table></div>
-    <p class="sub-hint sc-base-hint">${esc(L('Галочки «График» — какие базовые профили показать справа, пока файл не загружен (сначала — поперёк и вдоль на глубине и поле, выбранных в разделе 4). ', 'The “Chart” ticks choose which baseline profiles are drawn on the right while no file is loaded (by default, crossline and inline at the depth and field chosen in section 4). '))}${esc(L('Заменить базовый профиль: загрузите файл, выберите в нём этот профиль — под сравнением будет кнопка «Заменить базовый этим профилем…» (с причиной; прежняя база останется в истории параметрами). «Удалить» — если база поставлена по ошибке: она убирается без следа в истории, записанные измерения остаются в журнале.', 'To replace a baseline profile, load a file and pick that profile in it: below the comparison there is “Replace the baseline with this profile…” (with a reason; the old baseline stays in the history as parameters). “Delete” is for a baseline set by mistake: it is removed without a history entry, recorded measurements stay in the journal.'))}</p>
+    <p class="sub-hint sc-base-hint">${esc(L('Галочки «График» — какие базовые профили показать справа, пока файл не загружен (сначала — поперёк и вдоль на глубине и поле, выбранных в разделе 4). ', 'The “Chart” ticks choose which baseline profiles are drawn on the right while no file is loaded (by default, crossline and inline at the depth and field chosen in section 4). '))}${esc(L('Заменить базовый профиль: загрузите файл, выберите в нём этот профиль — под сравнением будет кнопка «Заменить базовый этим профилем…» (с причиной; прежняя база останется в истории параметрами). «Удалить базу» — если база поставлена по ошибке: она убирается без следа в истории, записанные измерения остаются в журнале.', 'To replace a baseline profile, load a file and pick that profile in it: below the comparison there is “Replace the baseline with this profile…” (with a reason; the old baseline stays in the history as parameters). “Delete the baseline” is for a baseline set by mistake: it is removed without a history entry, recorded measurements stay in the journal.'))}</p>
     ${histHtml}</section>`;
 }
 
@@ -737,7 +743,7 @@ function render() {
   for (const btn of root.querySelectorAll('[data-dd-base-del]')) {
     const key = btn.dataset.ddBaseDel;
     const prof = key !== 'pdd';
-    armButton(btn, btn.textContent, () => (prof ? L('Удалить базу?', 'Delete the baseline?') : L('Удалить базовую кривую?', 'Delete the baseline curve?')), () => {
+    armButton(btn, btn.textContent, () => (prof ? L('Точно удалить базу?', 'Really delete the baseline?') : L('Удалить базовую кривую?', 'Delete the baseline curve?')), () => {
       let err = '';
       updateJournal((jj) => {
         const res = prof ? removeProfileBase(jj, c.beam.id, key) : removeDepthBase(jj, c.beam.id);

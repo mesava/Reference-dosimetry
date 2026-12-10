@@ -185,7 +185,7 @@ test('профили: переключатель, база на ось, глуб
   // удаление базы — вторым нажатием, без записи в историю
   const del = root.locator('button[data-dd-base-del]:not([data-dd-base-del="x@100@10x10"])').first();
   await del.click();
-  assert.match(await del.innerText(), /Удалить базу\?/);
+  assert.match(await del.innerText(), /Точно удалить базу\?/);
   await del.click();
   await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('reference-dosimetry.journal.v1')).journal.machines[0].beams[0].scanBase.profiles).length === 2);
   assert.match(await page.locator('#depth-status').innerText(), /Базовый профиль «.+» удалён/);
@@ -197,7 +197,7 @@ test('профили: переключатель, база на ось, глуб
   assert.ok(checked >= 1);
   assert.equal(await root.locator('#sc-chart-legend .item').count(), checked);
   assert.match(await root.locator('.sc-bases thead').innerText(), /полутень 80–20 %/i);
-  assert.match(await root.locator('.sc-bases tbody tr').first().innerText(), /\d,\d мм \/ \d,\d мм/);
+  assert.match(await root.locator('.sc-bases tbody tr').first().innerText(), /\d,\d \/ \d,\d мм/);
   await root.locator('[data-sc-show]:not(:checked)').first().click().catch(() => {});
   await root.locator('[data-sc-show]:checked').first().click();
   await page.waitForFunction(() => document.querySelectorAll('#sc-chart-legend .item').length === document.querySelectorAll('[data-sc-show]:checked').length);
