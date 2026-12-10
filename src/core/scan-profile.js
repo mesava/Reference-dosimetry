@@ -191,6 +191,25 @@ export function setProfileBase(j, beamId, input, { today = '' } = {}) {
   return { journal: { ...j, machines }, base, replaced: !!old };
 }
 
+/** Удалить базовый профиль пучка по ключу (ось, глубина, поле). В историю не уходит; измерения остаются. */
+export function removeProfileBase(j, beamId, key) {
+  const found = beamOf(j, beamId);
+  if (!found?.beam.scanBase?.profiles?.[key]) return { error: L('У пучка нет такого базового профиля.', 'The beam has no such baseline profile.') };
+  const machines = j.machines.map((m) =>
+    m.id !== found.machine.id
+      ? m
+      : {
+          ...m,
+          beams: m.beams.map((b) => {
+            if (b.id !== beamId) return b;
+            const { [key]: _gone, ...profiles } = b.scanBase.profiles;
+            return { ...b, scanBase: { ...b.scanBase, profiles } };
+          }),
+        },
+  );
+  return { journal: { ...j, machines } };
+}
+
 /** Записать измерение профиля (параметры и сравнение; кривая не хранится). Тот же пучок, ключ (ось, глубина, поле) и дата — замена. */
 export function recordProfileCheck(j, beamId, input, { today = '', tolKey = QUALITY_TOL_DEFAULT } = {}) {
   const err = checkInput(j, beamId, input, today);

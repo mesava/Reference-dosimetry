@@ -5,9 +5,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { newJournal, normalizeJournal } from '../src/core/journal.js';
 import { parseMeasurement } from '../src/core/bd-import.js';
-import { analyzeDepthCurve, curveConditions, depthBaseOf, setDepthBase, removeDepthCheck, depthSeries } from '../src/core/depth-dose.js';
+import { analyzeDepthCurve, curveConditions, depthBaseOf, setDepthBase, removeDepthBase, removeDepthCheck, depthSeries } from '../src/core/depth-dose.js';
 import {
-  analyzeProfile, profileCurves, profileKey, parseProfileKey, setProfileBase, recordProfileCheck, profileBaseOf, profileBasesOf,
+  analyzeProfile, profileCurves, profileKey, parseProfileKey, setProfileBase, removeProfileBase, recordProfileCheck, profileBaseOf, profileBasesOf,
   profileBaseHistory, baseOafXs, compareProfile, profileRecordStatus, profileSeries, OAF_FRACTIONS,
 } from '../src/core/scan-profile.js';
 
@@ -172,4 +172,25 @@ test('файл MCC: профили поперёк и вдоль на своих 
   // повтор того же ключа в файле — с номером
   assert.deepEqual(list.map((x) => x.key), ['x@100@10x10', 'y@200@10x10', 'y@200@10x10#2']);
   assert.equal(analyzeProfile(list[2].curve, { key: list[2].key }).key, 'y@200@10x10#2');
+});
+
+test('удаление базы: профиль по ключу и PDD — без записи в историю; измерения остаются', () => {
+  let j = setProfileBase(journal(), 'b6', inputOf(profile()), { today: TODAY }).journal;
+  j = setProfileBase(j, 'b6', inputOf(profile({ axis: 'y' })), { today: TODAY }).journal;
+  j = recordProfileCheck(j, 'b6', inputOf(profile({ hw: 50.2 }), { date: '2026-03-01' }), { today: TODAY }).journal;
+  const pdd = analyzeDepthCurve(parseMeasurement('0 50\n15 100\n100 67\n200 39\n300 23', 'p.txt', { unit: 'mm', kind: 'pdd' }).curves[0], 'photon');
+  j = setDepthBase(j, 'b6', { date: '2026-01-15', reason: 'commissioning', analyzed: pdd, conditions: {} }, { today: TODAY }).journal;
+  const checks = j.scanChecks.length;
+  const r = removeProfileBase(j, 'b6', 'x@100@10x10');
+  assert.ok(!r.error);
+  assert.deepEqual(Object.keys(profileBasesOf(r.journal, 'b6')), ['y@100@10x10']);
+  assert.ok(depthBaseOf(r.journal, 'b6'), 'база PDD не задета');
+  assert.equal(r.journal.scanChecks.length, checks);
+  assert.equal((r.journal.machines[0].beams.find((b) => b.id === 'b6').scanBaseHistory ?? []).length, 0);
+  assert.ok(removeProfileBase(r.journal, 'b6', 'x@100@10x10').error);
+  const r2 = removeDepthBase(r.journal, 'b6');
+  assert.ok(!r2.error);
+  assert.equal(depthBaseOf(r2.journal, 'b6'), null);
+  assert.ok(profileBaseOf(r2.journal, 'b6', 'y@100@10x10'), 'базы профилей не задеты');
+  assert.ok(removeDepthBase(r2.journal, 'b6').error);
 });

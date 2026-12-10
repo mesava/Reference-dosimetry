@@ -9,11 +9,11 @@ import { parseMeasurement } from '../core/bd-import.js';
 import { interp } from '../core/bd-analysis.js';
 import {
   BASE_REASONS, baseReasonText, pddCurves, curveLabel, fileDateIso, analyzeDepthCurve, curveConditions, compareWithBase,
-  depthBaseOf, depthBaseHistory, setDepthBase, recordDepthCheck, removeDepthCheck, depthSeries, unpackCurve, readParams,
+  depthBaseOf, depthBaseHistory, setDepthBase, removeDepthBase, recordDepthCheck, removeDepthCheck, depthSeries, unpackCurve, readParams,
 } from '../core/depth-dose.js';
 import {
   profileCurves, profileAxisText, parseProfileKey, analyzeProfile, profileBasesOf, profileBaseOf, profileBaseHistory, baseOafXs,
-  compareProfile, setProfileBase, recordProfileCheck, profileSeries, profileTolSet, profileRecordStatus,
+  compareProfile, setProfileBase, removeProfileBase, recordProfileCheck, profileSeries, profileTolSet, profileRecordStatus,
 } from '../core/scan-profile.js';
 import { QUALITY_TOLS, QUALITY_TOL_DEFAULT } from '../core/journal-quality.js';
 import { $, esc, fmt, fmtSigned, richText, today, armButton } from './common.js';
@@ -231,12 +231,13 @@ function profileBaseCardHtml(j, c) {
       <p class="start-note">${esc(L('Базовых профилей у пучка ещё нет: загрузите файл ниже, выберите профиль и нажмите «Сделать базовым». База своя для каждой оси (поперёк, вдоль, диагональ), глубины и размера поля; обычно это профили приёмки или ввода в работу.', 'The beam has no baseline profiles yet: load a file below, pick a profile and press “Make it the baseline”. Each axis (crossline, inline, diagonal), depth and field size has its own baseline; usually these are the acceptance or commissioning profiles.'))}</p>${histHtml}</section>`;
   }
   return `<section class="start-card plates-card">${title}
-    <div class="table-wrap"><table class="factors sc-bases"><thead><tr><th>${esc(L('Ось, глубина и поле', 'Axis, depth and field'))}</th><th>${esc(L('Измерен', 'Measured'))}</th><th>${esc(L('Причина', 'Reason'))}</th><th class="v"><span${depthTip('width')}>${esc(L('Размер поля', 'Field size'))}</span></th><th class="v"><span${depthTip('flatness')}>${esc(L('Неравномерность / симметрия', 'Flatness / symmetry'))}</span></th><th>${esc(L('Условия', 'Conditions'))}</th></tr></thead><tbody>${bases
+    <div class="table-wrap"><table class="factors sc-bases"><thead><tr><th>${esc(L('Ось, глубина и поле', 'Axis, depth and field'))}</th><th>${esc(L('Измерен', 'Measured'))}</th><th>${esc(L('Причина', 'Reason'))}</th><th class="v"><span${depthTip('width')}>${esc(L('Размер поля', 'Field size'))}</span></th><th class="v"><span${depthTip('flatness')}>${esc(L('Неравномерность / симметрия', 'Flatness / symmetry'))}</span></th><th>${esc(L('Условия', 'Conditions'))}</th><th></th></tr></thead><tbody>${bases
       .map((b) => {
         const p = readParams(b.params);
-        return `<tr><td>${esc(keyText(b.key))}</td><td>${esc(fmtDate(b.date))}</td><td>${esc(baseReasonText(b.reason))}</td><td class="v">${esc(cm(p.fieldWidthMm / 10, 2))}</td><td class="v">${esc(shape(p))}</td><td>${esc(conditionsText(b.conditions, { noField: true }))}${b.file ? ` · «${esc(b.file)}»` : ''}</td></tr>`;
+        return `<tr><td>${esc(keyText(b.key))}</td><td>${esc(fmtDate(b.date))}</td><td>${esc(baseReasonText(b.reason))}</td><td class="v">${esc(cm(p.fieldWidthMm / 10, 2))}</td><td class="v">${esc(shape(p))}</td><td>${esc(conditionsText(b.conditions, { noField: true }))}${b.file ? ` · «${esc(b.file)}»` : ''}</td><td><button type="button" class="link-btn danger" data-dd-base-del="${esc(b.key)}">${esc(L('Удалить', 'Delete'))}</button></td></tr>`;
       })
       .join('')}</tbody></table></div>
+    <p class="sub-hint sc-base-hint">${esc(L('Заменить базовый профиль: загрузите файл, выберите в нём этот профиль — под сравнением будет кнопка «Заменить базовый этим профилем…» (с причиной; прежняя база останется в истории параметрами). «Удалить» — если база поставлена по ошибке: она убирается без следа в истории, записанные измерения остаются в журнале.', 'To replace a baseline profile, load a file and pick that profile in it: below the comparison there is “Replace the baseline with this profile…” (with a reason; the old baseline stays in the history as parameters). “Delete” is for a baseline set by mistake: it is removed without a history entry, recorded measurements stay in the journal.'))}</p>
     ${histHtml}</section>`;
 }
 
@@ -260,6 +261,8 @@ function baseCardHtml(j, c) {
     <p class="sc-base-line"><b>${esc(fmtDate(base.date))}</b> · ${esc(baseReasonText(base.reason))} · ${esc(conditionsText(base.conditions))}${base.file ? ` · ${esc(L('файл', 'file'))} «${esc(base.file)}»` : ''}${base.staff ? ` · ${esc(base.staff)}` : ''}</p>
     ${base.notes ? `<p class="sub-hint">${esc(base.notes)}</p>` : ''}
     ${loaded ? '' : paramsTable(base, null, null)}
+    <p class="sub-hint sc-base-hint">${esc(L('Заменить базовую кривую: загрузите файл — под сравнением будет кнопка «Заменить базовую этой кривой…» (с причиной; прежняя база останется в истории параметрами). «Удалить базовую» — если база поставлена по ошибке: она убирается без следа в истории, записанные измерения остаются в журнале.', 'To replace the baseline curve, load a file: below the comparison there is “Replace the baseline with this curve…” (with a reason; the old baseline stays in the history as parameters). “Delete the baseline” is for a baseline set by mistake: it is removed without a history entry, recorded measurements stay in the journal.'))}</p>
+    <div class="actions"><button type="button" class="link-btn danger" data-dd-base-del="pdd">${esc(L('Удалить базовую', 'Delete the baseline'))}</button></div>
     ${histHtml}</section>`;
 }
 
@@ -678,6 +681,21 @@ function render() {
   for (const el of root.querySelectorAll('.combo[data-list="staff"]')) makeCombo(el, { openOnFocus: true });
   renderResult(j, c);
   drawTrend(j, c);
+  for (const btn of root.querySelectorAll('[data-dd-base-del]')) {
+    const key = btn.dataset.ddBaseDel;
+    const prof = key !== 'pdd';
+    armButton(btn, btn.textContent, () => (prof ? L('Удалить базу?', 'Delete the baseline?') : L('Удалить базовую кривую?', 'Delete the baseline curve?')), () => {
+      let err = '';
+      updateJournal((jj) => {
+        const res = prof ? removeProfileBase(jj, c.beam.id, key) : removeDepthBase(jj, c.beam.id);
+        if (res.error) { err = res.error; return jj; }
+        return res.journal;
+      }, 'depth');
+      status(err || (prof
+        ? L(`Базовый профиль «${keyText(key)}» удалён. Сохраните журнал в файл, если автосохранение не включено.`, `Baseline profile “${keyText(key)}” deleted. Save the journal to the file if autosave is off.`)
+        : L('Базовая кривая удалена. Сохраните журнал в файл, если автосохранение не включено.', 'The baseline curve has been deleted. Save the journal to the file if autosave is off.')));
+    });
+  }
   for (const btn of root.querySelectorAll('[data-dd-del]')) {
     armButton(btn, btn.textContent, () => L('Удалить измерение?', 'Delete the measurement?'), () => {
       updateJournal((jj) => removeDepthCheck(jj, btn.dataset.ddDel), 'depth');

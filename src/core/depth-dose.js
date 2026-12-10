@@ -261,6 +261,21 @@ export function setDepthBase(j, beamId, input, { today = '' } = {}) {
 }
 
 /**
+ * Удалить базовую кривую PDD пучка (например, ошибочно поставленную). В историю не уходит;
+ * прежние базы и записанные измерения остаются. Возвращает { journal } или { error }.
+ */
+export function removeDepthBase(j, beamId) {
+  const found = beamOf(j, beamId);
+  if (!found?.beam.scanBase?.pdd) return { error: L('У пучка нет базовой кривой.', 'The beam has no baseline curve.') };
+  const machines = j.machines.map((m) =>
+    m.id !== found.machine.id
+      ? m
+      : { ...m, beams: m.beams.map((b) => { if (b.id !== beamId) return b; const { pdd, ...rest } = b.scanBase; return { ...b, scanBase: rest }; }) },
+  );
+  return { journal: { ...j, machines } };
+}
+
+/**
  * Записать измерение (параметры и сравнение с базой; кривая не хранится). То же пучок и дата — запись заменяется.
  * Возвращает { journal, record, replaced } или { error }.
  */

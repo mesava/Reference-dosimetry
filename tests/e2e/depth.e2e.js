@@ -182,6 +182,15 @@ test('профили: переключатель, база на ось, глуб
   await page.click('button[data-dd="base-all"]');
   await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('reference-dosimetry.journal.v1')).journal.machines[0].beams[0].scanBase.profiles).length === 3);
   assert.equal(await root.locator('.sc-bases tbody tr').count(), 3);
+  // удаление базы — вторым нажатием, без записи в историю
+  const del = root.locator('button[data-dd-base-del]:not([data-dd-base-del="x@100@10x10"])').first();
+  await del.click();
+  assert.match(await del.innerText(), /Удалить базу\?/);
+  await del.click();
+  await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('reference-dosimetry.journal.v1')).journal.machines[0].beams[0].scanBase.profiles).length === 2);
+  assert.match(await page.locator('#depth-status').innerText(), /Базовый профиль «.+» удалён/);
+  assert.equal(await root.locator('.sc-bases tbody tr').count(), 2);
+  assert.equal(await root.locator('.sc-hist').count(), 0);
   // без файла справа — база выбранного в тренде профиля
   assert.equal(await root.locator('#sc-chart svg').count(), 1);
 
