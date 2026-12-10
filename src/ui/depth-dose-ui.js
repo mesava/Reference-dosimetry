@@ -27,7 +27,7 @@ import { depthTip } from './depth-tips.js';
 const KEY = 'reference-dosimetry.depth';
 const QTOL_KEY = 'reference-dosimetry.qualityTol';
 const KINDS = ['photon', 'electron'];
-const DRAFT_DEFAULTS = { machineId: '', beamId: '', staff: '', notes: '', reason: '', quantity: '', mode: 'pdd', profKey: '' };
+const DRAFT_DEFAULTS = { machineId: '', beamId: '', staff: '', notes: '', reason: '', quantity: '', mode: 'pdd', profKey: '', showKeys: null };
 const drafts = Object.fromEntries(KINDS.map((k) => [k, { ...DRAFT_DEFAULTS }]));
 let kind = 'photon';
 let draft = drafts[kind];
@@ -226,18 +226,21 @@ function profileBaseCardHtml(j, c) {
         .join('')}</tbody></table></div><p class="sub-hint">${esc(L('Прежние базы хранятся только параметрами, без кривых.', 'Previous baselines are kept as parameters only, without curves.'))}</p></details>`
     : '';
   const title = `<h2><span class="step-no">2</span> ${esc(L('Базовые профили', 'Baseline profiles'))}</h2>`;
+  const shown = shownProfileKeys(j, c);
   if (!bases.length) {
     return `<section class="start-card plates-card">${title}
       <p class="start-note">${esc(L('Базовых профилей у пучка ещё нет: загрузите файл ниже, выберите профиль и нажмите «Сделать базовым». База своя для каждой оси (поперёк, вдоль, диагональ), глубины и размера поля; обычно это профили приёмки или ввода в работу.', 'The beam has no baseline profiles yet: load a file below, pick a profile and press “Make it the baseline”. Each axis (crossline, inline, diagonal), depth and field size has its own baseline; usually these are the acceptance or commissioning profiles.'))}</p>${histHtml}</section>`;
   }
   return `<section class="start-card plates-card">${title}
-    <div class="table-wrap"><table class="factors sc-bases"><thead><tr><th>${esc(L('Ось, глубина и поле', 'Axis, depth and field'))}</th><th>${esc(L('Измерен', 'Measured'))}</th><th>${esc(L('Причина', 'Reason'))}</th><th class="v"><span${depthTip('width')}>${esc(L('Размер поля', 'Field size'))}</span></th><th class="v"><span${depthTip('flatness')}>${esc(L('Неравномерность / симметрия', 'Flatness / symmetry'))}</span></th><th>${esc(L('Условия', 'Conditions'))}</th><th></th></tr></thead><tbody>${bases
+    <div class="table-wrap"><table class="factors sc-bases"><thead><tr><th class="sc-show-h"><span title="${esc(L('Показать на графике', 'Show on the chart'))}">${esc(L('График', 'Chart'))}</span></th><th>${esc(L('Профиль', 'Profile'))}</th><th class="v"><span${depthTip('width')}>${esc(L('Размер поля', 'Field size'))}</span></th><th class="v"><span${depthTip('penumbra')}>${esc(L('Полутень 80–20 %', 'Penumbra 80–20 %'))}</span><br><small>${esc(L('слева / справа', 'left / right'))}</small></th><th class="v"><span${depthTip('flatness')}>${esc(L('Неравномерность', 'Flatness'))}</span><br><small>${esc(L('/ симметрия', '/ symmetry'))}</small></th><th></th></tr></thead><tbody>${bases
       .map((b) => {
         const p = readParams(b.params);
-        return `<tr><td>${esc(keyText(b.key))}</td><td>${esc(fmtDate(b.date))}</td><td>${esc(baseReasonText(b.reason))}</td><td class="v">${esc(cm(p.fieldWidthMm / 10, 2))}</td><td class="v">${esc(shape(p))}</td><td>${esc(conditionsText(b.conditions, { noField: true }))}${b.file ? ` · «${esc(b.file)}»` : ''}</td><td><button type="button" class="link-btn danger" data-dd-base-del="${esc(b.key)}">${esc(L('Удалить', 'Delete'))}</button></td></tr>`;
+        const on = shown.includes(b.key);
+        const meta = `${fmtDate(b.date)} · ${baseReasonText(b.reason)} · ${conditionsText(b.conditions, { noField: true })}${b.file ? ` · «${b.file}»` : ''}`;
+        return `<tr${on ? ' class="sc-shown"' : ''}><td class="sc-show"><input type="checkbox" data-sc-show="${esc(b.key)}" aria-label="${esc(L(`Показать на графике: ${keyText(b.key)}`, `Show on the chart: ${keyText(b.key)}`))}"${on ? ' checked' : ''}></td><td><b class="sc-key">${esc(keyText(b.key))}</b><span class="sc-meta">${esc(meta)}</span></td><td class="v">${esc(cm(p.fieldWidthMm / 10, 2))}</td><td class="v">${esc(`${mmAbs(p.penumbraLeftMm)} / ${mmAbs(p.penumbraRightMm)}`)}</td><td class="v">${esc(shape(p))}</td><td><button type="button" class="link-btn danger" data-dd-base-del="${esc(b.key)}">${esc(L('Удалить', 'Delete'))}</button></td></tr>`;
       })
       .join('')}</tbody></table></div>
-    <p class="sub-hint sc-base-hint">${esc(L('Заменить базовый профиль: загрузите файл, выберите в нём этот профиль — под сравнением будет кнопка «Заменить базовый этим профилем…» (с причиной; прежняя база останется в истории параметрами). «Удалить» — если база поставлена по ошибке: она убирается без следа в истории, записанные измерения остаются в журнале.', 'To replace a baseline profile, load a file and pick that profile in it: below the comparison there is “Replace the baseline with this profile…” (with a reason; the old baseline stays in the history as parameters). “Delete” is for a baseline set by mistake: it is removed without a history entry, recorded measurements stay in the journal.'))}</p>
+    <p class="sub-hint sc-base-hint">${esc(L('Галочки «График» — какие базовые профили показать справа, пока файл не загружен (сначала — поперёк и вдоль на глубине и поле, выбранных в разделе 4). ', 'The “Chart” ticks choose which baseline profiles are drawn on the right while no file is loaded (by default, crossline and inline at the depth and field chosen in section 4). '))}${esc(L('Заменить базовый профиль: загрузите файл, выберите в нём этот профиль — под сравнением будет кнопка «Заменить базовый этим профилем…» (с причиной; прежняя база останется в истории параметрами). «Удалить» — если база поставлена по ошибке: она убирается без следа в истории, записанные измерения остаются в журнале.', 'To replace a baseline profile, load a file and pick that profile in it: below the comparison there is “Replace the baseline with this profile…” (with a reason; the old baseline stays in the history as parameters). “Delete” is for a baseline set by mistake: it is removed without a history entry, recorded measurements stay in the journal.'))}</p>
     ${histHtml}</section>`;
 }
 
@@ -360,6 +363,17 @@ function profileKeys(j, c) {
   return { list, key: list.includes(draft.profKey) ? draft.profKey : list[0] ?? '' };
 }
 
+/** Базовые профили на графике без файла: отмеченные галочками или, по умолчанию, все оси на глубине и поле выбранного профиля. */
+function shownProfileKeys(j, c) {
+  const bases = Object.keys(profileBasesOf(j, c.beam.id));
+  const order = (a, b) => { const pa = parseProfileKey(a); const pb = parseProfileKey(b); return String(pa.axis).localeCompare(String(pb.axis)) || pa.depthMm - pb.depthMm || (pa.fieldCm?.[0] ?? 0) - (pb.fieldCm?.[0] ?? 0); };
+  if (Array.isArray(draft.showKeys)) return draft.showKeys.filter((k) => bases.includes(k)).sort(order);
+  const key = profileKeys(j, c).key;
+  const group = (k) => { const p = parseProfileKey(k); return `${p.depthMm}@${(p.fieldCm ?? []).join('x')}@${p.wedge || 0}`; };
+  const ref = bases.includes(key) ? key : bases.slice().sort(order)[0];
+  return ref ? bases.filter((k) => group(k) === group(ref)).sort(order) : [];
+}
+
 function profileHistoryHtml(j, c) {
   const tk = tolKey();
   const { list, key } = profileKeys(j, c);
@@ -368,13 +382,13 @@ function profileHistoryHtml(j, c) {
   const s = key ? profileSeries(j, c.beam.id, key, { tolKey: tk }) : null;
   const recs = (j.scanChecks ?? []).filter((x) => x.kind === 'profile' && x.beamId === c.beam.id && x.key === key).slice().reverse();
   const table = recs.length
-    ? `<div class="table-wrap"><table class="factors"><thead><tr><th>${esc(L('Дата', 'Date'))}</th><th class="v"><span${depthTip('width')}>${esc(L('Размер поля', 'Field size'))}</span></th><th class="v"><span${depthTip('flatness')}>${esc(L('Неравном.', 'Flatness'))}</span></th><th class="v"><span${depthTip('symmetry')}>${esc(L('Симметрия', 'Symmetry'))}</span></th><th class="v"><span${depthTip('oaf')}>${esc(L('OAF от базы', 'OAF from baseline'))}</span></th><th class="v"><span${depthTip('dd')}>DD, %</span></th><th class="v"><span class="nocase"${depthTip('dd')}>γ 1 %/1 ${esc(L('мм', 'mm'))}</span></th><th>${esc(L('Условия', 'Conditions'))}</th><th>${esc(L('Сотрудники', 'Staff'))}</th><th></th></tr></thead><tbody>${recs
+    ? `<div class="table-wrap"><table class="factors"><thead><tr><th>${esc(L('Дата', 'Date'))}</th><th class="v"><span${depthTip('width')}>${esc(L('Размер поля', 'Field size'))}</span></th><th class="v"><span${depthTip('penumbra')}>${esc(L('Полутень Л / П, мм', 'Penumbra L / R, mm'))}</span></th><th class="v"><span${depthTip('flatness')}>${esc(L('Неравном.', 'Flatness'))}</span></th><th class="v"><span${depthTip('symmetry')}>${esc(L('Симметрия', 'Symmetry'))}</span></th><th class="v"><span${depthTip('oaf')}>${esc(L('OAF от базы', 'OAF from baseline'))}</span></th><th class="v"><span${depthTip('dd')}>DD, %</span></th><th class="v"><span class="nocase"${depthTip('dd')}>γ 1 %/1 ${esc(L('мм', 'mm'))}</span></th><th>${esc(L('Условия', 'Conditions'))}</th><th>${esc(L('Сотрудники', 'Staff'))}</th><th></th></tr></thead><tbody>${recs
         .map((r) => {
           const p = readParams(r.params);
           const cmp = readParams(r.compare);
           const st = s?.points.find((x) => x.recordId === r.id)?.status;
           const flat = p.fff ? `${L('БВФ', 'FFF')} ${fmt(p.unflatness, 3)}` : pct(p.flatnessIec);
-          return `<tr class="${st === 'out' ? 'st-out' : ''}"><td>${esc(fmtDate(r.date))}</td><td class="v">${esc(cm(p.fieldWidthMm / 10, 2))}</td><td class="v">${esc(flat)}</td><td class="v">${esc(p.fff ? '—' : pct(p.symmetryIec))}</td><td class="v">${esc(dpct(cmp.oafMaxPct))}</td><td class="v">${esc(Number.isFinite(cmp.ddMaxPct) ? fmt(cmp.ddMaxPct, 2) : '—')}</td><td class="v">${esc(Number.isFinite(cmp.gamma11Pct) ? `${fmt(cmp.gamma11Pct, 1)} %` : '—')}</td><td>${r.compare?.sameConditions ? esc(L('как у базы', 'as baseline')) : `<span class="jlink-st warn">${esc(L('другие — в тренд не входит', 'different: not in the trend'))}</span>`}</td><td>${esc(r.staff || '')}</td><td><button type="button" class="link-btn danger" data-dd-del="${esc(r.id)}">${esc(L('Удалить', 'Delete'))}</button></td></tr>`;
+          return `<tr class="${st === 'out' ? 'st-out' : ''}"><td>${esc(fmtDate(r.date))}</td><td class="v">${esc(cm(p.fieldWidthMm / 10, 2))}</td><td class="v">${esc(`${Number.isFinite(p.penumbraLeftMm) ? fmt(p.penumbraLeftMm, 1) : '—'} / ${Number.isFinite(p.penumbraRightMm) ? fmt(p.penumbraRightMm, 1) : '—'}`)}</td><td class="v">${esc(flat)}</td><td class="v">${esc(p.fff ? '—' : pct(p.symmetryIec))}</td><td class="v">${esc(dpct(cmp.oafMaxPct))}</td><td class="v">${esc(Number.isFinite(cmp.ddMaxPct) ? fmt(cmp.ddMaxPct, 2) : '—')}</td><td class="v">${esc(Number.isFinite(cmp.gamma11Pct) ? `${fmt(cmp.gamma11Pct, 1)} %` : '—')}</td><td>${r.compare?.sameConditions ? esc(L('как у базы', 'as baseline')) : `<span class="jlink-st warn">${esc(L('другие — в тренд не входит', 'different: not in the trend'))}</span>`}</td><td>${esc(r.staff || '')}</td><td><button type="button" class="link-btn danger" data-dd-del="${esc(r.id)}">${esc(L('Удалить', 'Delete'))}</button></td></tr>`;
         })
         .join('')}</tbody></table></div>`
     : `<p class="sub-hint">${esc(key ? L('Измерений этого профиля пока нет.', 'No measurements of this profile yet.') : L('Профилей этого пучка пока нет.', 'No profiles of this beam yet.'))}</p>`;
@@ -472,10 +486,8 @@ function renderResult(j, c) {
   if (!a || a.error) {
     if (out) out.innerHTML = a?.error ? `<p class="jlink-st warn">${esc(a.error)}</p>` : '';
     // без файла справа — базовая кривая (у профилей — выбранная в тренде ось, глубина и поле)
-    if (isProfile()) {
-      const key = profileKeys(j, c).key;
-      drawSide(key ? profileBaseOf(j, c.beam.id, key) : null, null, '', key ? keyText(key) : '');
-    } else drawSide(base, null, '', c.beam.name || '');
+    if (isProfile()) drawBases(j, c);
+    else drawSide(base, null, '', c.beam.name || '');
     return;
   }
   const baseR = base ? { ...base, params: readParams(base.params) } : null;
@@ -499,6 +511,47 @@ function renderResult(j, c) {
 }
 
 /** Правая колонка: заголовок сравнения, база пунктиром и новая кривая поверх, ниже — их разность. */
+/** Без файла: отмеченные базовые профили на одном графике, каждый своим цветом. */
+function drawBases(j, c) {
+  const box = $('#sc-chart');
+  if (!box) return;
+  const keys = shownProfileKeys(j, c);
+  const hasBases = Object.keys(profileBasesOf(j, c.beam.id)).length > 0;
+  if (!keys.length) {
+    drawSide(null, null, '', '');
+    if (hasBases) box.innerHTML = `<p class="chart-empty">${esc(L('Отметьте в разделе 2 базовые профили — они появятся на графике.', 'Tick baseline profiles in section 2 to draw them on the chart.'))}</p>`;
+    return;
+  }
+  const list = keys.map((k, i) => ({ key: k, base: profileBaseOf(j, c.beam.id, k), cls: `t${(i % 6) + 1}` })).filter((x) => x.base);
+  const pts = (b) => unpackCurve(b.curve).map((p) => ({ x: p.x / 10, y: p.y }));
+  const near = (arr, x) => arr.reduce((b, p) => (Math.abs(p.x - x) < Math.abs(b.x - x) ? p : b), arr[0]);
+  const series = list.map((x) => ({ cls: x.cls, line: true, points: pts(x.base) })).filter((x) => x.points.length);
+  // общая глубина и поле — в подзаголовок, в легенде тогда только ось
+  const parsed = list.map((x) => parseProfileKey(x.key));
+  const same = parsed.every((p) => p.depthMm === parsed[0].depthMm && String(p.fieldCm) === String(parsed[0].fieldCm) && (p.wedge || 0) === (parsed[0].wedge || 0));
+  const axisOnly = (k) => { const t = keyText(k); const i = t.indexOf(','); return i > 0 ? t.slice(0, i) : t; };
+  const rest = (k) => { const t = keyText(k); const i = t.indexOf(','); return i > 0 ? t.slice(i + 2) : ''; };
+  $('#sc-side-sub').textContent = same ? `${L('Базовые профили', 'Baseline profiles')}: ${rest(list[0].key)}` : L('Базовые профили', 'Baseline profiles');
+  $('#sc-side-head').innerHTML = '';
+  $('#sc-diff-wrap').hidden = true;
+  scatterChart(box, {
+    label: L('Базовые профили пучка', 'Baseline profiles of the beam'),
+    xLabel: L('Расстояние от оси, см', 'Distance from the axis, cm'),
+    yLabel: L('Доза, % значения на оси', 'Dose, % of the axis value'),
+    fmt,
+    yInclude: [0, 100],
+    aspect: 0.78,
+    maxHeight: 420,
+    series,
+    crosshair: (x) => {
+      const rows = list.map((it, i) => { const s = series[i]; if (!s) return null; const p = near(s.points, x); return { cls: it.cls, y: p.y, text: `${same ? axisOnly(it.key) : keyText(it.key)}: ${fmt(p.y, 2)} %` }; }).filter(Boolean);
+      return { x, head: `${fmt(x, 2)} ${L('см', 'cm')}`, rows };
+    },
+  });
+  $('#sc-chart-legend').innerHTML = list.map((it) => `<span class="item">${legendSwatch({ line: true, cls: it.cls })}<span>${esc(same ? axisOnly(it.key) : keyText(it.key))} (${esc(fmtDate(it.base.date))})</span></span>`).join('')
+    + `<p class="sub-hint">${esc(L('Загрузите файл сканера — новый профиль ляжет поверх своего базового, ниже появится их разность.', 'Load a scanner file: the new profile is drawn over its baseline, with their difference below.'))}</p>`;
+}
+
 function drawSide(base, a, head, subText) {
   const box = $('#sc-chart');
   if (!box) return;
@@ -755,6 +808,7 @@ function inputNow() {
 }
 
 function makeBase() {
+  draft.showKeys = null; // новая база — снова показываем группу по умолчанию
   const j = getJournal();
   const c = current(j);
   const input = inputNow();
@@ -785,6 +839,7 @@ function makeBase() {
 
 /** Все профили файла без базы — базовыми, одной датой. */
 function makeBaseAll() {
+  draft.showKeys = null;
   let j = getJournal();
   const c = current(j);
   const date = measDate || $('#sc_date')?.value || '';
@@ -898,8 +953,13 @@ export function initDepth() {
       persist();
       render();
       status('');
+    } else if (t.dataset?.scShow) {
+      draft.showKeys = [...root.querySelectorAll('[data-sc-show]')].filter((x) => x.checked).map((x) => x.dataset.scShow);
+      persist();
+      render();
     } else if (t.id === 'sc_key') {
       draft.profKey = t.value;
+      draft.showKeys = null;
       persist();
       render();
     } else if (t.id === 'sc_curve') {

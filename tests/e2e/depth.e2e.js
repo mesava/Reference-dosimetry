@@ -191,6 +191,16 @@ test('профили: переключатель, база на ось, глуб
   assert.match(await page.locator('#depth-status').innerText(), /Базовый профиль «.+» удалён/);
   assert.equal(await root.locator('.sc-bases tbody tr').count(), 2);
   assert.equal(await root.locator('.sc-hist').count(), 0);
+  // без файла справа — отмеченные базы, каждая своим цветом; галочки в разделе 2
+  await page.click('button[data-dd="clear"]', { timeout: 2000 }).catch(() => {});
+  const checked = await root.locator('[data-sc-show]:checked').count();
+  assert.ok(checked >= 1);
+  assert.equal(await root.locator('#sc-chart-legend .item').count(), checked);
+  assert.match(await root.locator('.sc-bases thead').innerText(), /полутень 80–20 %/i);
+  assert.match(await root.locator('.sc-bases tbody tr').first().innerText(), /\d,\d мм \/ \d,\d мм/);
+  await root.locator('[data-sc-show]:not(:checked)').first().click().catch(() => {});
+  await root.locator('[data-sc-show]:checked').first().click();
+  await page.waitForFunction(() => document.querySelectorAll('#sc-chart-legend .item').length === document.querySelectorAll('[data-sc-show]:checked').length);
   // без файла справа — база выбранного в тренде профиля
   assert.equal(await root.locator('#sc-chart svg').count(), 1);
 
