@@ -26,6 +26,7 @@ import { normalizeKvMachine, findKvOnlyChamber } from './kv-machine.js';
 import { kvChamberLabel } from './kv-tables.js';
 import { CERT_META_KEYS, certMetaOf, certOn, certStamp, normalizeCertEntry } from './chamber-certs.js';
 import { normalizeBrachyMachine, normalizeBrachyCert, hasBrachy, isWellModel, wellChamberLabel, brachyCertMissing } from './brachy-journal.js';
+import { pddKey } from './scan-keys.js';
 
 /** version — наибольший формат файла, который понимает эта версия калькулятора (2 — с аппаратами ⁶⁰Co, 3 — с рентгенотерапевтическими). */
 export const JOURNAL_TAG = { app: 'reference-dosimetry', module: 'journal', version: 5 };
@@ -298,7 +299,7 @@ export function normalizeJournal(obj) {
     const machine = withId({ ...MACHINE_DEFAULTS, ...m }, 'm');
     if (machine.kind === 'kv') return normalizeKvMachine(machine);
     if (machine.kind === 'brachy') return normalizeBrachyMachine(machine);
-    machine.beams = arr(m?.beams).map((b) => withId({ ...BEAM_DEFAULTS, ...b, form: { ...(b?.form || {}) } }, 'b'));
+    machine.beams = arr(m?.beams).map((b) => migratePddBase(withId({ ...BEAM_DEFAULTS, ...b, form: { ...(b?.form || {}) } }, 'b')));
     return withCalGeo(machine);
   });
   j.sessions = arr(obj.sessions)
@@ -315,11 +316,13 @@ export function normalizeJournal(obj) {
     .map((x) => withId({ ...x, summary: { ...(x.summary || {}) } }, 'sc'))
     .sort((a, b) => String(a.date).localeCompare(String(b.date)));
   // измерения PDD и профилей из файлов сканера (core/depth-dose.js с 0.85.0, core/scan-profile.js с 0.86.0): параметры
-  // и сравнение с базой (kind 'pdd' | 'profile'); базовые кривые — у пучка (beam.scanBase.pdd, beam.scanBase.profiles[ось@глубина]),
+  // и сравнение с базой (kind 'pdd' | 'profile'); базовые кривые — у пучка (beam.scanBase.pdds[РИП@поле…] с 0.87.0, beam.scanBase.profiles[ось@глубина@поле]),
   // прежние базы параметрами — beam.scanBaseHistory
   j.scanChecks = arr(obj.scanChecks)
     .filter((x) => x && typeof x === 'object')
     .map((x) => withId({ ...x, params: { ...(x.params || {}) }, compare: { ...(x.compare || {}) }, conditions: { ...(x.conditions || {}) } }, 'dd'))
+    // измерения PDD до 0.87.0 — без ключа: ключ по условиям измерения (core/scan-keys.js)
+    .map((x) => (x.kind === 'pdd' && !x.key ? { ...x, key: pddKey(x.conditions) } : x))
     .sort((a, b) => String(a.date).localeCompare(String(b.date)));
   // записи рентгенотерапевтических аппаратов (core/kv-records.js, с 0.46.0): измерение аппарата в один день — вкладка kV и итоги
   j.kvRecords = arr(obj.kvRecords)
@@ -427,6 +430,25 @@ export function syncCalGeo(machine) {
  * Геометрия калибровки аппарата при открытии журнала. В журнале до 0.29.0 её нет: геометрией аппарата становится та,
  * что у большинства пучков вида (при равенстве — у первого), а пучки с другой получают свою (geoOwn) — расчёт не меняется.
  */
+/**
+ * База PDD до 0.87.0 — одна на пучок (beam.scanBase.pdd): переносится в beam.scanBase.pdds под ключом своих условий
+ * (РИП, поле, аппликатор, клин); прежние базы в истории получают ключ так же. Повторный перенос ничего не меняет.
+ */
+function migratePddBase(beam) {
+  const sb = beam.scanBase;
+  const hist = Array.isArray(beam.scanBaseHistory) ? beam.scanBaseHistory : null;
+  const needHist = hist?.some((h) => h?.kind === 'pdd' && !h.key);
+  if (!sb?.pdd && !needHist) return beam;
+  const out = { ...beam };
+  if (sb?.pdd) {
+    const { pdd, ...rest } = sb;
+    const key = pdd.key || pddKey(pdd.conditions);
+    out.scanBase = { ...rest, pdds: { ...(rest.pdds || {}), ...(rest.pdds?.[key] ? {} : { [key]: { ...pdd, key } }) } };
+  }
+  if (needHist) out.scanBaseHistory = hist.map((h) => (h?.kind === 'pdd' && !h.key ? { ...h, key: pddKey(h.conditions) } : h));
+  return out;
+}
+
 function withCalGeo(machine) {
   const has = machine.calGeo && typeof machine.calGeo === 'object';
   const calGeo = {};

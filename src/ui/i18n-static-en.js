@@ -1007,6 +1007,7 @@ export const STATIC_EN = {
   "МАГАТЭ TRS-398 — основной стандарт": "IAEA TRS-398, the primary standard",
   "Рентгеновское излучение 10–300 кВ": "X-rays 10–300 kV",
   "AAPM TG-51 — справочное сравнение": "AAPM TG-51, for reference comparison",
+  "PDD и профили из файлов сканера": "PDD and profiles from scanner files",
   "Прочие источники": "Other sources",
   "IAEA TRS-398, первое издание · 2000": "IAEA TRS-398, first edition · 2000",
   "Аддендум TG-51 для фотонов · 2014": "TG-51 photon addendum · 2014",

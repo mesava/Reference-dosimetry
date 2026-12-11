@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { newJournal, normalizeJournal } from '../src/core/journal.js';
 import { parseMeasurement } from '../src/core/bd-import.js';
-import { analyzeDepthCurve, curveConditions, depthBaseOf, setDepthBase, removeDepthBase, removeDepthCheck, depthSeries } from '../src/core/depth-dose.js';
+import { analyzeDepthCurve, curveConditions, depthBaseOf, depthBasesOf, setDepthBase, removeDepthBase, removeDepthCheck, depthSeries } from '../src/core/depth-dose.js';
 import {
   analyzeProfile, profileCurves, profileKey, parseProfileKey, setProfileBase, removeProfileBase, recordProfileCheck, profileBaseOf, profileBasesOf,
   profileBaseHistory, baseOafXs, compareProfile, profileRecordStatus, profileSeries, OAF_FRACTIONS,
@@ -82,7 +82,7 @@ test('база профиля: своя для каждой оси, глубин
   j = setProfileBase(j, 'b6', inputOf(profile({ depth: 200 })), { today: TODAY }).journal;
   j = setProfileBase(j, 'b6', inputOf(profile({ hw: 75, field: 15 })), { today: TODAY }).journal;
   assert.deepEqual(Object.keys(profileBasesOf(j, 'b6')).sort(), ['x@100@10x10', 'x@100@15x15', 'x@200@10x10', 'y@100@10x10']);
-  assert.equal(depthBaseOf(j, 'b6'), null, 'база PDD не появилась');
+  assert.equal(Object.keys(depthBasesOf(j, 'b6')).length, 0, 'база PDD не появилась');
   const base = profileBaseOf(j, 'b6', 'x@100@10x10');
   assert.ok(base.curve.length > 100);
   assert.equal(baseOafXs(base).length, 4);
@@ -99,7 +99,7 @@ test('база профиля: своя для каждой оси, глубин
   // база PDD и база профиля уживаются
   const pdd = { kind: 'pdd', points: Array.from({ length: 301 }, (_, z) => ({ x: z, y: (1 - Math.exp(-0.5 * z)) * Math.exp(-0.005 * z) })), meta: { modality: 'photon', ssdCm: 100, fieldCm: [10, 10] }, warnings: [] };
   const withPdd = setDepthBase(rep.journal, 'b6', { date: '2026-01-15', analyzed: analyzeDepthCurve(pdd, 'photon'), conditions: curveConditions(pdd) }, { today: TODAY }).journal;
-  assert.ok(depthBaseOf(withPdd, 'b6'));
+  assert.ok(depthBaseOf(withPdd, 'b6', 'pdd@100@10x10'));
   assert.equal(Object.keys(profileBasesOf(withPdd, 'b6')).length, 4);
   // не тот вид пучка, будущее
   assert.ok(setProfileBase(j, 'co', inputOf(profile()), { today: TODAY }).error);
@@ -132,7 +132,7 @@ test('измерение: наибольшее изменение OAF к баз�
   assert.deepEqual(profileSeries(j, 'b6', 'x@100@10x10', { tolKey: 'tg142' }).points.map((p) => p.status), ['base', 'ok', 'out']);
   assert.equal(s.tols.oafPct, 2);
   // измерения профиля не попадают в тренд PDD
-  assert.equal(depthSeries(j, 'b6').points.length, 0);
+  assert.equal(depthSeries(j, 'b6', { key: 'pdd@100@10x10' }).points.length, 0);
   // та же дата и ключ — замена; другая ось той же даты — отдельная запись (нужна своя база)
   const again = recordProfileCheck(j, 'b6', inputOf(profile(), { date: '2026-04-01' }, { oafXs: xs }), { today: TODAY });
   assert.ok(again.replaced);
@@ -154,6 +154,26 @@ test('БВФ: допуск TG-142 — только OAF (неравномерно
   assert.equal(profileRecordStatus(other.record), 'other');
   // сравнение без базы — null
   assert.equal(compareProfile(null, analyzeProfile(profile()), {}), null);
+});
+
+test('база БВФ до 0.86.5 (без области поля): неплоскостность, симметрия, наклон и пик пересчитываются по кривой базы', () => {
+  const fresh = setProfileBase(journal(), 'b6f', inputOf(profile({ fff: true, tilt: 0.00005 }), {}, { fff: true }), { today: TODAY }).journal;
+  const now = profileBaseOf(fresh, 'b6f', 'x@100@10x10');
+  assert.equal(now.recalculated, undefined, 'новая база не пересчитывается');
+  // старая база: области поля, пика и симметрии нет, неплоскостность — другого определения
+  const old = JSON.parse(JSON.stringify(fresh));
+  const p = old.machines[0].beams[1].scanBase.profiles['x@100@10x10'].params;
+  for (const k of ['fieldRegionHalfMm', 'peakPositionMm', 'renormPct']) delete p[k];
+  Object.assign(p, { symmetryIec: null, unflatness: 9.99, slopeLeftPctPerMm: null, slopeRightPctPerMm: null });
+  const up = profileBaseOf(old, 'b6f', 'x@100@10x10');
+  assert.equal(up.recalculated, true);
+  for (const k of ['unflatness', 'symmetryIec', 'slopeLeftPctPerMm', 'slopeRightPctPerMm', 'peakPositionMm', 'fieldRegionHalfMm']) close(up.params[k], now.params[k], 0.01);
+  assert.deepEqual(up.params.oaf, now.params.oaf, 'OAF — как записаны');
+  assert.equal(old.machines[0].beams[1].scanBase.profiles['x@100@10x10'].params.unflatness, 9.99, 'журнал не меняется');
+  // сравнение измерения со старой базой — по пересчитанным числам
+  const r = recordProfileCheck(old, 'b6f', inputOf(profile({ fff: true, tilt: 0.00005 }), { date: '2026-02-01' }, { fff: true, oafXs: baseOafXs(up) }), { today: TODAY });
+  close(r.record.compare.d_unflatness, 0, 0.01);
+  close(r.record.compare.d_symmetry, 0, 0.01);
 });
 
 test('файл MCC: профили поперёк и вдоль на своих глубинах и полях; PDD в список профилей не входит', () => {
@@ -184,13 +204,13 @@ test('удаление базы: профиль по ключу и PDD — бе�
   const r = removeProfileBase(j, 'b6', 'x@100@10x10');
   assert.ok(!r.error);
   assert.deepEqual(Object.keys(profileBasesOf(r.journal, 'b6')), ['y@100@10x10']);
-  assert.ok(depthBaseOf(r.journal, 'b6'), 'база PDD не задета');
+  assert.ok(depthBaseOf(r.journal, 'b6', 'pdd@?@?'), 'база PDD не задета');
   assert.equal(r.journal.scanChecks.length, checks);
   assert.equal((r.journal.machines[0].beams.find((b) => b.id === 'b6').scanBaseHistory ?? []).length, 0);
   assert.ok(removeProfileBase(r.journal, 'b6', 'x@100@10x10').error);
-  const r2 = removeDepthBase(r.journal, 'b6');
+  const r2 = removeDepthBase(r.journal, 'b6', 'pdd@?@?');
   assert.ok(!r2.error);
-  assert.equal(depthBaseOf(r2.journal, 'b6'), null);
+  assert.equal(depthBaseOf(r2.journal, 'b6', 'pdd@?@?'), null);
   assert.ok(profileBaseOf(r2.journal, 'b6', 'y@100@10x10'), 'базы профилей не задеты');
-  assert.ok(removeDepthBase(r2.journal, 'b6').error);
+  assert.ok(removeDepthBase(r2.journal, 'b6', 'pdd@?@?').error);
 });

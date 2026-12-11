@@ -1,10 +1,12 @@
-// Лист «Глубинная доза» во вкладках «МВ фотоны» и «Электроны» (с 0.85.0): кривая глубинной дозы из файла сканера,
-// одна базовая кривая на пучок и параметры последующих измерений с трендом.
+// Лист «PDD и профили» во вкладках «МВ фотоны» и «Электроны» (с 0.85.0): кривая глубинной дозы из файла сканера,
+// базовые кривые пучка и параметры последующих измерений с трендом.
 //
-// Хранение (решение отделения, 09.12.2026): у пучка — ОДНА базовая кривая (beam.scanBase.pdd), её можно заменить
-// (перестройка энергии, ремонт или изменение ускорителя, новая модель в системе планирования) — прежняя база остаётся
-// в истории пучка только параметрами (beam.scanBaseHistory). Последующие измерения кривых не хранят: в журнале
-// (j.scanChecks) — параметры, сравнение с базой и условия измерения.
+// Хранение: у пучка — базовая кривая на каждое сочетание РИП, поля, аппликатора и клина (beam.scanBase.pdds[ключ],
+// ключ — core/scan-keys.js, pddKey; с 0.87.0 по решению отделения 11.12.2026; до того — одна база beam.scanBase.pdd,
+// переносится при открытии журнала). Базу можно заменить (перестройка энергии, ремонт или изменение ускорителя, новая
+// модель в системе планирования) — прежняя остаётся в истории пучка только параметрами (beam.scanBaseHistory, с ключом).
+// Последующие измерения кривых не хранят: в журнале (j.scanChecks, kind 'pdd', с ключом) — параметры, сравнение
+// с базой своего ключа и условия измерения.
 //
 // Параметры (core/bd-analysis.js, pddParams):
 //  • фотоны — глубина максимума d_max, PDD(10), PDD(20), PDD20,10 = PDD(20)/PDD(10); при РИП 100 см и поле 10×10 —
@@ -22,14 +24,17 @@
 // Сравнение кривых (справочно): обе нормируются на максимум; разность доз DD — в % максимума за глубиной максимума
 // базы (фотоны) или от поверхности (электроны), точки ниже 20 % максимума не оцениваются; γ 1 %/1 мм (глобальная
 // нормировка; Low et al. 1998) — core/bd-compare.js.
-// Сравнение имеет смысл только при тех же условиях (РИП и поле), что у базы: иначе запись помечается, и в тренд она
-// не входит.
+// Сравнение — с базой того же ключа (РИП, поле, аппликатор, клин); если детектор или иные условия не совпали —
+// запись помечается, и в тренд она не входит.
 import { L } from './i18n.js';
 import { machineOf, beamOf, beamKind, uid } from './journal.js';
 import { pddParams } from './bd-analysis.js';
 import { compareCurves } from './bd-compare.js';
 import { qualityTolSet, QUALITY_TOL_DEFAULT } from './journal-quality.js';
 import { tprFromPdd2010, tprEstimateFromPdd10 } from './trs398.js';
+import { pddKey, parsePddKey } from './scan-keys.js';
+
+export { pddKey, parsePddKey };
 
 /** Причины, по которым ставят или заменяют базовую кривую. */
 export const BASE_REASONS = {
@@ -68,7 +73,14 @@ export function depthDeviation(kind, params, base) {
 /** Кривые PDD из разобранного файла (core/bd-import.js, parseMeasurement), подходящие виду пучка. */
 export function pddCurves(parsed, kind) {
   const all = (parsed?.curves ?? []).filter((c) => c.kind === 'pdd' && c.points?.length >= 5);
-  return all.map((c, i) => ({ index: i, curve: c, other: !!c.meta?.modality && c.meta.modality !== kind }));
+  // одинаковые условия в одном файле (например, два детектора) — второй и следующие с номером: '…#2'
+  const seen = new Map();
+  return all.map((c, i) => {
+    const k = pddKey(curveConditions(c));
+    const n = (seen.get(k) ?? 0) + 1;
+    seen.set(k, n);
+    return { index: i, curve: c, other: !!c.meta?.modality && c.meta.modality !== kind, key: n > 1 ? `${k}#${n}` : k };
+  });
 }
 
 /** Подпись кривой для списка: энергия, поле, РИП, детектор. */
@@ -175,10 +187,26 @@ export function sameConditions(a, b) {
 export const packCurve = (normalized) => (normalized ?? []).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y)).map((p) => [Math.round(p.x * 100) / 100, Math.round(p.y * 1000) / 1000]);
 export const unpackCurve = (packed) => (Array.isArray(packed) ? packed : []).map(([x, y]) => ({ x, y })).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
 
-/** Базовая кривая PDD пучка или null. */
-export const depthBaseOf = (j, beamId) => beamOf(j, beamId)?.beam.scanBase?.pdd ?? null;
-/** Прежние базы пучка (только параметры), от новых к старым. */
-export const depthBaseHistory = (j, beamId) => (beamOf(j, beamId)?.beam.scanBaseHistory ?? []).filter((x) => x?.kind === 'pdd').slice().sort((a, b) => String(b.setAt).localeCompare(String(a.setAt)));
+/** Базовые кривые PDD пучка: { ключ: база }. */
+export const depthBasesOf = (j, beamId) => beamOf(j, beamId)?.beam.scanBase?.pdds ?? {};
+/** Базовая кривая PDD пучка по ключу (РИП, поле, аппликатор, клин) или null. */
+export const depthBaseOf = (j, beamId, key) => depthBasesOf(j, beamId)[key] ?? null;
+/** Прежние базы пучка (только параметры), от новых к старым; key — только этого ключа. */
+export const depthBaseHistory = (j, beamId, key = '') =>
+  (beamOf(j, beamId)?.beam.scanBaseHistory ?? []).filter((x) => x?.kind === 'pdd' && (!key || x.key === key)).slice().sort((a, b) => String(b.setAt).localeCompare(String(a.setAt)));
+/** Условия ключа одной строкой: «РИП 100 см, поле 10×10 см[, аппликатор …][, клин 60°]». */
+export function pddKeyText(key) {
+  const { ssdCm, fieldCm, applicator, wedge, nth } = parsePddKey(key);
+  return [
+    ssdCm != null ? `${L('РИП', 'SSD')} ${fmtN(ssdCm)} ${L('см', 'cm')}` : L('РИП не указан', 'SSD not given'),
+    fieldCm ? `${L('поле', 'field')} ${fmtN(fieldCm[0])}×${fmtN(fieldCm[1])} ${L('см', 'cm')}` : L('поле не указано', 'field not given'),
+    applicator ? `${L('аппликатор', 'applicator')} ${applicator}` : '',
+    wedge ? `${L('клин', 'wedge')} ${wedge}°` : '',
+    nth > 1 ? L(`${nth}-я такая в файле`, `no. ${nth} of these in the file`) : '',
+  ].filter(Boolean).join(', ');
+}
+/** Ключ входа: из списка файла (с номером повтора) или по условиям. */
+const keyOfInput = (input) => String(input?.key || pddKey(input?.conditions));
 
 /**
  * Сравнение кривой с базой: изменение показателя, разности остальных параметров, DD и γ 1 %/1 мм.
@@ -228,17 +256,20 @@ export function checkInput(j, beamId, input, today) {
 }
 
 /**
- * Поставить (или заменить) базовую кривую пучка. input — { date, reason, notes, staff, file, analyzed, conditions }.
- * Прежняя база уходит в историю пучка параметрами (без кривой). Возвращает { journal, base, replaced } или { error }.
+ * Поставить (или заменить) базовую кривую пучка для её ключа (РИП, поле, аппликатор, клин).
+ * input — { date, reason, notes, staff, file, analyzed, conditions, key? }. Прежняя база того же ключа уходит в историю
+ * пучка параметрами (без кривой). Возвращает { journal, base, replaced } или { error }.
  */
 export function setDepthBase(j, beamId, input, { today = '' } = {}) {
   const err = checkInput(j, beamId, input, today);
   if (err) return { error: err };
   const found = beamOf(j, beamId);
-  const old = found.beam.scanBase?.pdd ?? null;
+  const key = keyOfInput(input);
+  const old = found.beam.scanBase?.pdds?.[key] ?? null;
   if (old && !BASE_REASONS[input.reason]) return { error: L('Укажите причину замены базовой кривой.', 'Give the reason for replacing the baseline curve.') };
   const setAt = new Date().toISOString();
   const base = {
+    key,
     setAt,
     date: input.date,
     reason: BASE_REASONS[input.reason] ? input.reason : 'commissioning',
@@ -255,22 +286,29 @@ export function setDepthBase(j, beamId, input, { today = '' } = {}) {
     history.push({ kind: 'pdd', ...rest, replacedAt: setAt, replacedBy: base.reason });
   }
   const machines = j.machines.map((m) =>
-    m.id !== found.machine.id ? m : { ...m, beams: m.beams.map((b) => (b.id !== beamId ? b : { ...b, scanBase: { ...(b.scanBase || {}), pdd: base }, scanBaseHistory: history })) },
+    m.id !== found.machine.id ? m : { ...m, beams: m.beams.map((b) => (b.id !== beamId ? b : { ...b, scanBase: { ...(b.scanBase || {}), pdds: { ...(b.scanBase?.pdds || {}), [key]: base } }, scanBaseHistory: history })) },
   );
   return { journal: { ...j, machines }, base, replaced: !!old };
 }
 
 /**
- * Удалить базовую кривую PDD пучка (например, ошибочно поставленную). В историю не уходит;
+ * Удалить базовую кривую PDD пучка по ключу (например, ошибочно поставленную). В историю не уходит;
  * прежние базы и записанные измерения остаются. Возвращает { journal } или { error }.
  */
-export function removeDepthBase(j, beamId) {
+export function removeDepthBase(j, beamId, key) {
   const found = beamOf(j, beamId);
-  if (!found?.beam.scanBase?.pdd) return { error: L('У пучка нет базовой кривой.', 'The beam has no baseline curve.') };
+  if (!found?.beam.scanBase?.pdds?.[key]) return { error: L('У пучка нет такой базовой кривой.', 'The beam has no such baseline curve.') };
   const machines = j.machines.map((m) =>
     m.id !== found.machine.id
       ? m
-      : { ...m, beams: m.beams.map((b) => { if (b.id !== beamId) return b; const { pdd, ...rest } = b.scanBase; return { ...b, scanBase: rest }; }) },
+      : {
+          ...m,
+          beams: m.beams.map((b) => {
+            if (b.id !== beamId) return b;
+            const { [key]: _gone, ...pdds } = b.scanBase.pdds;
+            return { ...b, scanBase: { ...b.scanBase, pdds } };
+          }),
+        },
   );
   return { journal: { ...j, machines } };
 }
@@ -284,14 +322,16 @@ export function recordDepthCheck(j, beamId, input, { today = '', tolKey = QUALIT
   if (err) return { error: err };
   const found = beamOf(j, beamId);
   const kind = beamKind(found.beam);
-  const base = found.beam.scanBase?.pdd ?? null;
-  if (!base) return { error: L('У пучка ещё нет базовой кривой: сначала сделайте кривую базовой.', 'The beam has no baseline curve yet: make a curve the baseline first.') };
+  const key = keyOfInput(input);
+  const base = found.beam.scanBase?.pdds?.[key] ?? null;
+  if (!base) return { error: L('Для этих РИП, поля, аппликатора и клина у пучка ещё нет базовой кривой: сначала сделайте кривую базовой.', 'The beam has no baseline curve for this SSD, field, applicator and wedge yet: make a curve the baseline first.') };
   const cmp = compareWithBase({ ...base, params: readParams(base.params) }, input.analyzed, input.conditions, kind, { tolKey });
   const list = j.scanChecks ?? [];
-  const old = list.find((x) => x.kind === 'pdd' && x.beamId === beamId && x.date === input.date);
+  const old = list.find((x) => x.kind === 'pdd' && x.beamId === beamId && x.key === key && x.date === input.date);
   const record = {
     id: old?.id ?? uid('dd'),
     kind: 'pdd',
+    key,
     machineId: found.machine.id,
     beamId,
     date: input.date,
@@ -309,27 +349,43 @@ export function recordDepthCheck(j, beamId, input, { today = '', tolKey = QUALIT
 
 export const removeDepthCheck = (j, id) => ({ ...j, scanChecks: (j.scanChecks ?? []).filter((x) => x.id !== id) });
 
+/** Ключи PDD пучка: базы, прежние базы и измерения. */
+export function depthKeys(j, beamId) {
+  const keys = new Set([
+    ...Object.keys(depthBasesOf(j, beamId)),
+    ...depthBaseHistory(j, beamId).map((h) => h.key),
+    ...(j.scanChecks ?? []).filter((x) => x.kind === 'pdd' && x.beamId === beamId).map((x) => x.key),
+  ].filter(Boolean));
+  const order = (a, b) => {
+    const pa = parsePddKey(a);
+    const pb = parsePddKey(b);
+    return (pa.ssdCm ?? 0) - (pb.ssdCm ?? 0) || (pa.fieldCm?.[0] ?? 0) - (pb.fieldCm?.[0] ?? 0) || (pa.fieldCm?.[1] ?? 0) - (pb.fieldCm?.[1] ?? 0) || String(pa.applicator).localeCompare(String(pb.applicator)) || pa.wedge - pb.wedge || a.localeCompare(b);
+  };
+  return [...keys].sort(order);
+}
+
 /**
- * Ряд пучка для тренда: базы (текущая и прежние) и измерения с изменением от своей базы.
- * @returns {{ kind, param, tol, points: Array<{ date, value, deviation, status: 'base'|'ok'|'out'|'other', recordId?, baseSetAt }> }}
+ * Ряд пучка для тренда по ключу: базы (текущая и прежние) и измерения с изменением от своей базы.
+ * @returns {{ kind, key, param, tol, points: Array<{ date, value, deviation, status: 'base'|'ok'|'out'|'other', recordId?, baseSetAt }> }}
  */
-export function depthSeries(j, beamId, { tolKey = QUALITY_TOL_DEFAULT } = {}) {
+export function depthSeries(j, beamId, { key = '', tolKey = QUALITY_TOL_DEFAULT } = {}) {
   const found = beamOf(j, beamId);
   if (!found) return null;
   const kind = beamKind(found.beam);
   const tol = depthTol(kind, tolKey);
-  const key = kind === 'electron' ? 'r50Cm' : 'pdd10';
-  const bases = [...depthBaseHistory(j, beamId), ...(found.beam.scanBase?.pdd ? [found.beam.scanBase.pdd] : [])];
-  const points = bases.map((b) => ({ date: b.date, value: readParams(b.params)[key], deviation: 0, status: 'base', baseSetAt: b.setAt, reason: b.reason }));
+  const pk = kind === 'electron' ? 'r50Cm' : 'pdd10';
+  const cur = found.beam.scanBase?.pdds?.[key];
+  const bases = [...depthBaseHistory(j, beamId, key), ...(cur ? [cur] : [])];
+  const points = bases.map((b) => ({ date: b.date, value: readParams(b.params)[pk], deviation: 0, status: 'base', baseSetAt: b.setAt, reason: b.reason }));
   for (const r of j.scanChecks ?? []) {
-    if (r.kind !== 'pdd' || r.beamId !== beamId) continue;
+    if (r.kind !== 'pdd' || r.beamId !== beamId || r.key !== key) continue;
     const c = readParams(r.compare);
     const dev = c.deviation;
     const status = !r.compare?.sameConditions ? 'other' : !Number.isFinite(dev) ? 'other' : Math.abs(dev) <= tol + 1e-9 ? 'ok' : 'out';
-    points.push({ date: r.date, value: readParams(r.params)[key], deviation: dev, status, recordId: r.id, baseSetAt: r.compare?.baseSetAt ?? '' });
+    points.push({ date: r.date, value: readParams(r.params)[pk], deviation: dev, status, recordId: r.id, baseSetAt: r.compare?.baseSetAt ?? '' });
   }
   points.sort((a, b) => String(a.date).localeCompare(String(b.date)) || (a.status === 'base' ? -1 : 1));
-  return { kind, param: depthParam(kind), tol, points };
+  return { kind, key, param: depthParam(kind), tol, points };
 }
 
 /** Замечания для «Журнала и трендов»: последнее измерение вне допуска. */
@@ -337,12 +393,12 @@ export function depthMessages(j, machineId, { tolKey = QUALITY_TOL_DEFAULT } = {
   const m = machineOf(j, machineId);
   if (!m) return [];
   const out = [];
-  for (const b of m.beams ?? []) {
-    const s = depthSeries(j, b.id, { tolKey });
+  for (const b of m.beams ?? []) for (const key of depthKeys(j, b.id)) {
+    const s = depthSeries(j, b.id, { key, tolKey });
     const last = s?.points.filter((p) => p.status !== 'base' && p.status !== 'other').at(-1);
     if (last?.status === 'out') {
       const unit = s.kind === 'electron' ? L('мм', 'mm') : '%';
-      out.push({ level: 'warn', head: L('Глубинная доза', 'Depth dose'), text: L(`${b.name}: изменение ${s.kind === 'electron' ? 'R50' : 'PDD(10)'} от базовой кривой ${fmtSigned(last.deviation)} ${unit} — больше допуска ±${s.tol} ${unit}`, `${b.name}: change of ${s.kind === 'electron' ? 'R50' : 'PDD(10)'} from the baseline curve ${fmtSigned(last.deviation)} ${unit} exceeds ±${s.tol} ${unit}`) });
+      out.push({ level: 'warn', head: L('Глубинная доза', 'Depth dose'), text: L(`${b.name} (${pddKeyText(key)}): изменение ${s.kind === 'electron' ? 'R50' : 'PDD(10)'} от базовой кривой ${fmtSigned(last.deviation)} ${unit} — больше допуска ±${s.tol} ${unit}`, `${b.name} (${pddKeyText(key)}): change of ${s.kind === 'electron' ? 'R50' : 'PDD(10)'} from the baseline curve ${fmtSigned(last.deviation)} ${unit} exceeds ±${s.tol} ${unit}`) });
     }
   }
   return out;

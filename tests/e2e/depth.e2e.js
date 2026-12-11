@@ -67,20 +67,28 @@ test('глубинная доза: база, измерение в допуск�
   assert.equal(await page.locator('#module-depth .beam-sheets a[aria-current]').innerText(), 'PDD и профили');
   assert.match(await page.title(), /МВ фотоны — PDD и профили/);
   const root = page.locator('#depth-root');
-  assert.match(await root.innerText(), /Базовой кривой у пучка ещё нет/);
+  assert.match(await root.innerText(), /Базовых кривых у пучка ещё нет/);
 
-  // файл с двумя кривыми: по умолчанию первая, дата — из файла
+  // файл с двумя кривыми (5×5 и 10×10): база своя у каждого поля; после «Сделать базовой» файл остаётся — следующая без базы
   await page.setInputFiles('#sc_file', mcc([{ b: 0.005, field: 5, ssd: 100, date: '10-Jan-2026 10:00:00' }, { b: 0.005, field: 10, ssd: 100, date: '10-Jan-2026 10:20:00' }]));
   await page.waitForSelector('#sc_curve');
   assert.equal(await page.locator('#sc_curve option').count(), 2);
+  assert.match(await page.locator('#sc_curve option').nth(1).innerText(), /РИП 100 см, поле 10×10 см — .* · базы нет/);
+  assert.match(await root.innerText(), /Сделать базовыми все кривые файла без базы \(2\)/);
   await page.selectOption('#sc_curve', '1');
   assert.equal(await page.inputValue('#sc_date'), '2026-01-10');
   assert.match(await page.locator('#sc-result').innerText(), /TPR20,10/);
   await page.click('button[data-dd="base"]');
-  await page.waitForSelector('.sc-base-line');
-  assert.match(await page.locator('.sc-base-line').innerText(), /10\.01\.2026[\s\S]*ввод в работу[\s\S]*РИП 100,0 см, поле 10,0×10,0 см/);
+  await page.waitForSelector('.sc-bases');
+  assert.match(await page.locator('#depth-status').innerText(), /Кривая «РИП 100 см, поле 10×10 см» 10\.01\.2026 стала базовой\. Следующая кривая файла без базы — «РИП 100 см, поле 5×5 см»/);
+  assert.equal(await page.inputValue('#sc_curve'), '0');
+  await page.click('button[data-dd="base"]');
+  await page.waitForFunction(() => document.querySelectorAll('.sc-bases tbody tr').length === 2);
+  const bases = await root.locator('.sc-bases').innerText();
+  assert.match(bases, /РИП 100 см, поле 5×5 см[\s\S]*10\.01\.2026 · ввод в работу[\s\S]*РИП 100 см, поле 10×10 см[\s\S]*10\.01\.2026 · ввод в работу/);
+  assert.match(await root.innerText(), /кривые 10×10 и 30×30 или РИП 90 и 100 — разные базы/);
 
-  // измерение в допуске
+  // измерение в допуске (10×10 — с базой 10×10)
   await page.setInputFiles('#sc_file', mcc([{ b: 0.00502, field: 10, ssd: 100, date: '10-Mar-2026' }]));
   await page.waitForSelector('#sc-side-head .plates-dose');
   assert.match(await page.locator('#sc-side-head .plates-dose').innerText(), /Изменение PDD\(10\)[\s\S]*−0,\d\d %[\s\S]*в допуске/);
@@ -91,24 +99,33 @@ test('глубинная доза: база, измерение в допуск�
   await page.setInputFiles('#sc_file', mcc([{ b: 0.0053, field: 10, ssd: 100, date: '10-Apr-2026' }]));
   await page.waitForSelector('#sc-side-head .plates-dose');
   assert.match(await page.locator('#sc-side-head .plates-dose').innerText(), /вне допуска · допуск ±1 %/);
+  assert.match(await page.locator('#sc-result details.sc-outhelp[open]').innerText(), /Измерение вне допуска: что делать[\s\S]*Проверьте само измерение[\s\S]*Базу не заменяйте/);
   await page.click('button[data-dd="record"]');
 
-  // другое поле: пометка, в тренд не входит
+  // поле 5×5 — со своей базой, в ряд 10×10 не попадает; поле 20×20 — базы нет
   await page.setInputFiles('#sc_file', mcc([{ b: 0.005, field: 5, ssd: 100, date: '10-May-2026' }]));
   await page.waitForSelector('#sc-side-head .plates-dose');
-  assert.match(await page.locator('#sc-side-head').innerText(), /условия не как у базы/);
-  assert.match(await page.locator('#sc-result').innerText(), /в тренд измерение не войдёт/);
+  assert.match(await page.locator('#sc-side-head').innerText(), /в допуске/);
   await page.click('button[data-dd="record"]');
+  assert.equal(await page.inputValue('#sc_key'), 'pdd@100@5x5');
+  assert.match(await root.locator('table').last().innerText(), /10\.05\.2026/);
+  await page.selectOption('#sc_key', 'pdd@100@10x10');
   const table = await root.locator('table').last().innerText();
-  assert.match(table, /10\.05\.2026[\s\S]*другие — в тренд не входит[\s\S]*10\.04\.2026[\s\S]*10\.03\.2026[\s\S]*как у базы/);
+  assert.match(table, /10\.04\.2026[\s\S]*10\.03\.2026[\s\S]*как у базы/);
+  assert.doesNotMatch(table, /10\.05\.2026/);
   assert.equal(await page.locator('#sc-trend svg').count(), 1);
-  assert.match(await page.locator('#sc-trend-legend').innerText(), /Не входят в тренд: 1/);
+  assert.equal(await root.locator('details.sc-outhelp[open]').count(), 1, 'последнее 10×10 вне допуска — подсказка раскрыта');
+  await page.setInputFiles('#sc_file', mcc([{ b: 0.005, field: 20, ssd: 100, date: '10-May-2026' }]));
+  await page.waitForSelector('#sc-result .sc-params');
+  assert.match(await page.locator('#sc-result').innerText(), /Для «РИП 100 см, поле 20×20 см» базовой кривой у пучка ещё нет/);
+  assert.equal(await page.locator('button[data-dd="record"]').count(), 0);
+  await page.click('button[data-dd="clear"]');
 
   // TG-142 — тот же допуск у фотонов; выбор запоминается
   await page.selectOption('#sc_tol', 'tg142');
   assert.equal(await page.evaluate(() => localStorage.getItem('reference-dosimetry.qualityTol')), 'tg142');
 
-  // замена базы: без причины — ошибка, с причиной — прежняя база в истории
+  // замена базы 10×10: без причины — ошибка, с причиной — прежняя база в истории; база 5×5 не задета
   await page.setInputFiles('#sc_file', mcc([{ b: 0.0053, field: 10, ssd: 100, date: '01-Jun-2026' }]));
   await page.waitForSelector('button[data-dd="replace"]');
   await page.click('button[data-dd="replace"]');
@@ -116,18 +133,21 @@ test('глубинная доза: база, измерение в допуск�
   assert.match(await page.locator('#depth-status').innerText(), /Укажите причину замены/);
   await page.selectOption('#sc_reason', 'energy');
   await page.click('button[data-dd="base"]');
-  assert.match(await page.locator('#depth-status').innerText(), /Базовая кривая пучка заменена/);
-  assert.match(await page.locator('.sc-base-line').innerText(), /01\.06\.2026[\s\S]*перестройка энергии/);
+  assert.match(await page.locator('#depth-status').innerText(), /Базовая кривая «РИП 100 см, поле 10×10 см» заменена/);
+  assert.match(await root.locator('.sc-bases').innerText(), /поле 5×5 см[\s\S]*10\.01\.2026[\s\S]*поле 10×10 см[\s\S]*01\.06\.2026 · перестройка энергии/);
   assert.match(await page.locator('.sc-hist summary').innerText(), /Прежние базовые кривые: 1/);
 
-  // журнал: база у пучка, измерения — параметрами без кривых
+  // журнал: базы у пучка по ключам, измерения — параметрами без кривых, с ключом
   const j = await page.evaluate(() => JSON.parse(localStorage.getItem('reference-dosimetry.journal.v1')).journal);
   const beam = j.machines[0].beams.find((b) => b.id === 'b6');
-  assert.ok(beam.scanBase.pdd.curve.length > 100);
+  assert.deepEqual(Object.keys(beam.scanBase.pdds).sort(), ['pdd@100@10x10', 'pdd@100@5x5']);
+  assert.ok(beam.scanBase.pdds['pdd@100@10x10'].curve.length > 100);
+  assert.equal(beam.scanBase.pdd, undefined);
   assert.equal(beam.scanBaseHistory.length, 1);
+  assert.equal(beam.scanBaseHistory[0].key, 'pdd@100@10x10');
   assert.equal(beam.scanBaseHistory[0].curve, undefined);
   assert.equal(j.scanChecks.length, 3);
-  assert.ok(j.scanChecks.every((r) => !r.curve && Number.isFinite(r.params.pdd10)));
+  assert.ok(j.scanChecks.every((r) => !r.curve && Number.isFinite(r.params.pdd10) && r.key));
 
   // удаление записи — двумя нажатиями
   const del = root.locator('[data-dd-del]').first();
@@ -217,9 +237,11 @@ test('профили: переключатель, база на ось, глуб
   assert.equal(await root.locator('#sc_key').inputValue(), 'x@100@10x10');
   assert.equal(await root.locator('#sc-trend svg').count(), 1);
   assert.equal(await root.locator('tr.st-out').count(), 0);
+  assert.equal(await root.locator('details.sc-outhelp[open]').count(), 0, 'последнее измерение в допуске — подсказка свёрнута');
   assert.equal(await root.locator('#sc-diff-wrap').isHidden(), true, 'без файла разности нет');
   await page.selectOption('#sc_tol', 'tg142');
   assert.equal(await root.locator('tr.st-out').count(), 1);
+  assert.equal(await root.locator('details.sc-outhelp[open]').count(), 1, 'последнее вне допуска — подсказка раскрыта');
   // режим PDD — своё содержимое, измерение профиля в его тренд не попадает
   await page.check('#sc_mode_pdd');
   assert.match(await root.innerText(), /Базовой кривой у пучка ещё нет/);

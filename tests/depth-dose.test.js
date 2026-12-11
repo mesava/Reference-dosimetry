@@ -6,12 +6,14 @@ import assert from 'node:assert/strict';
 import { newJournal, normalizeJournal } from '../src/core/journal.js';
 import { parseMeasurement } from '../src/core/bd-import.js';
 import {
-  analyzeDepthCurve, curveConditions, pddCurves, setDepthBase, recordDepthCheck, depthSeries, depthBaseOf, depthBaseHistory,
-  removeDepthCheck, sameConditions, fileDateIso, depthMessages, packCurve, unpackCurve,
+  analyzeDepthCurve, curveConditions, pddCurves, setDepthBase, recordDepthCheck, depthSeries, depthBaseOf, depthBasesOf, depthBaseHistory,
+  removeDepthCheck, sameConditions, fileDateIso, depthMessages, packCurve, unpackCurve, depthKeys, pddKey, parsePddKey, pddKeyText,
 } from '../src/core/depth-dose.js';
 
 const close = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps, `${a} ≠ ${b} (±${eps})`);
 const TODAY = '2026-12-09';
+const K10 = 'pdd@100@10x10';
+const KE = 'pdd@100@10x10@a10X10';
 
 // фотонная PDD: D(z) = (1 − e^(−a·z))·e^(−b·z), z в мм; b меняет «жёсткость»
 const photonCurve = (b = 0.005, { ssd = 100, field = 10, fff = false } = {}) => {
@@ -79,7 +81,7 @@ test('база: первая ставится без причины замены
   assert.ok(!first.error, first.error);
   assert.equal(first.replaced, false);
   j = normalizeJournal(JSON.parse(JSON.stringify(first.journal)));
-  const base = depthBaseOf(j, 'b6');
+  const base = depthBaseOf(j, 'b6', K10);
   assert.ok(base.curve.length > 100);
   assert.equal(base.reason, 'commissioning');
   // кривая хранится нормированной на максимум
@@ -93,7 +95,7 @@ test('база: первая ставится без причины замены
   assert.equal(hist[0].curve, undefined);
   assert.equal(hist[0].date, '2026-01-15');
   assert.equal(hist[0].replacedBy, 'energy');
-  assert.equal(depthBaseOf(second.journal, 'b6').date, '2026-06-01');
+  assert.equal(depthBaseOf(second.journal, 'b6', K10).date, '2026-06-01');
   // будущее и не тот вид пучка — ошибка
   assert.ok(setDepthBase(j, 'b6', inputOf(photonCurve(), 'photon', { date: '2027-01-01' }), { today: TODAY }).error);
   assert.ok(setDepthBase(j, 'co', inputOf(photonCurve(), 'photon'), { today: TODAY }).error);
@@ -110,12 +112,12 @@ test('измерение: изменение PDD(10) от базы в %, доп�
   // заметно мягче: PDD(10) меньше более чем на 1 %
   const soft = inputOf(photonCurve(0.0053), 'photon', { date: '2026-04-01' });
   const r = recordDepthCheck(j, 'b6', soft, { today: TODAY });
-  close(r.record.compare.deviation, (soft.analyzed.params.pdd10 / depthBaseOf(j, 'b6').params.pdd10 - 1) * 100, 1e-9);
+  close(r.record.compare.deviation, (soft.analyzed.params.pdd10 / depthBaseOf(j, 'b6', K10).params.pdd10 - 1) * 100, 1e-9);
   assert.ok(r.record.compare.deviation < -1);
   assert.ok(r.record.compare.gamma11Pct < 100);
   assert.equal(r.record.curve, undefined, 'кривая измерения не хранится');
   j = r.journal;
-  const s = depthSeries(j, 'b6');
+  const s = depthSeries(j, 'b6', { key: K10 });
   assert.deepEqual(s.points.map((p) => p.status), ['base', 'ok', 'out']);
   assert.equal(s.tol, 1);
   assert.equal(depthMessages(j, 'm1').length, 1);
@@ -133,28 +135,71 @@ test('электроны: изменение R50 в мм, допуск 2 мм (M
   j = recordDepthCheck(j, 'e9', inputOf(electronCurve(1.5), 'electron', { date: '2026-05-01' }), { today: TODAY }).journal;
   const rec = j.scanChecks[0];
   close(rec.compare.deviation, 1.5, 1e-9);
-  assert.equal(depthSeries(j, 'e9').points.at(-1).status, 'ok');
-  assert.equal(depthSeries(j, 'e9', { tolKey: 'tg142' }).points.at(-1).status, 'out');
+  assert.equal(depthSeries(j, 'e9', { key: KE }).points.at(-1).status, 'ok');
+  assert.equal(depthSeries(j, 'e9', { key: KE, tolKey: 'tg142' }).points.at(-1).status, 'out');
 });
 
-test('другие условия (РИП, поле, аппликатор, клин) — запись помечена и в тренд не входит', () => {
+test('база PDD своя для каждого РИП, поля, аппликатора и клина (с 0.87.0): 10×10 и 30×30 — разные базы, измерение сравнивается с базой своих условий', () => {
   let j = setDepthBase(journal(), 'b6', inputOf(photonCurve(), 'photon'), { today: TODAY }).journal;
-  j = recordDepthCheck(j, 'b6', inputOf(photonCurve(0.005, { ssd: 90 }), 'photon', { date: '2026-02-01' }), { today: TODAY }).journal;
-  assert.equal(j.scanChecks[0].compare.sameConditions, false);
-  assert.equal(depthSeries(j, 'b6').points.at(-1).status, 'other');
+  j = setDepthBase(j, 'b6', inputOf(photonCurve(0.0045, { field: 30 }), 'photon'), { today: TODAY }).journal;
+  j = setDepthBase(j, 'b6', inputOf(photonCurve(0.005, { ssd: 90 }), 'photon'), { today: TODAY }).journal;
+  j = setDepthBase(j, 'b6', inputOf({ ...photonCurve(), meta: { ...photonCurve().meta, wedge: 60 } }, 'photon'), { today: TODAY }).journal;
+  assert.deepEqual(depthKeys(j, 'b6'), ['pdd@90@10x10', K10, 'pdd@100@10x10@w60', 'pdd@100@30x30']);
+  assert.equal(depthBaseHistory(j, 'b6').length, 0, 'ни одна база не заменена');
+  // измерение 30×30 — с базой 30×30, в допуске; без базы своих условий — ошибка
+  const r = recordDepthCheck(j, 'b6', inputOf(photonCurve(0.0045, { field: 30 }), 'photon', { date: '2026-02-01' }), { today: TODAY });
+  assert.ok(!r.error, r.error);
+  assert.equal(r.record.key, 'pdd@100@30x30');
+  close(r.record.compare.deviation, 0, 1e-9);
+  assert.equal(depthSeries(r.journal, 'b6', { key: 'pdd@100@30x30' }).points.at(-1).status, 'ok');
+  assert.equal(depthSeries(r.journal, 'b6', { key: K10 }).points.length, 1, 'в ряд 10×10 не попадает');
+  assert.ok(recordDepthCheck(j, 'b6', inputOf(photonCurve(0.005, { field: 20 }), 'photon', { date: '2026-02-01' }), { today: TODAY }).error);
+  // та же дата, разные условия — разные записи
+  const r2 = recordDepthCheck(r.journal, 'b6', inputOf(photonCurve(), 'photon', { date: '2026-02-01' }), { today: TODAY });
+  assert.equal(r2.replaced, false);
+  assert.equal(r2.journal.scanChecks.length, 2);
+  // ключи и подписи
+  assert.equal(pddKey({ ssdCm: 100.3, fieldCm: [10, 10], applicator: 'A 10', wedge: 0 }), 'pdd@100@10x10@aA10');
+  assert.equal(pddKey({ ssdCm: null, fieldCm: [null, null] }), 'pdd@?@?');
+  assert.deepEqual(parsePddKey('pdd@90@20x10@a15X15@w60#2'), { ssdCm: 90, fieldCm: [20, 10], applicator: '15X15', wedge: 60, nth: 2 });
+  assert.equal(pddKeyText('pdd@100@10x10@w60'), 'РИП 100 см, поле 10×10 см, клин 60°');
+  // условия «те же»: допуски РИП ±0,5 см и поля ±0,2 см; неизвестное — не отличие
   assert.ok(sameConditions({ ssdCm: 100, fieldCm: [10, 10] }, { ssdCm: 100.3, fieldCm: [10.1, 10] }));
   assert.ok(sameConditions({ ssdCm: null, fieldCm: [null, null] }, { ssdCm: 100, fieldCm: [10, 10] }), 'неизвестное — не отличие');
   assert.ok(!sameConditions({ ssdCm: 100, fieldCm: [10, 10], applicator: '10X10' }, { ssdCm: 100, fieldCm: [10, 10], applicator: '15X15' }));
-  // клин (с 0.86.0): открытое поле и клин 60° — разные условия; в старых записях угла нет — не отличие
   assert.ok(!sameConditions({ ssdCm: 100, fieldCm: [10, 10], wedge: 0 }, { ssdCm: 100, fieldCm: [10, 10], wedge: 60 }));
   assert.ok(sameConditions({ ssdCm: 100, fieldCm: [10, 10] }, { ssdCm: 100, fieldCm: [10, 10], wedge: 60 }));
+});
+
+test('журнал до 0.87.0: одна база beam.scanBase.pdd и измерения без ключа переносятся под ключ своих условий', () => {
+  const base = setDepthBase(journal(), 'b6', inputOf(photonCurve(), 'photon'), { today: TODAY }).base;
+  const { key, ...oldBase } = base;
+  const rec = recordDepthCheck(setDepthBase(journal(), 'b6', inputOf(photonCurve(), 'photon'), { today: TODAY }).journal, 'b6', inputOf(photonCurve(), 'photon', { date: '2026-02-01' }), { today: TODAY }).record;
+  const { key: _k, ...oldRec } = rec;
+  const other = { ...oldRec, id: 'dd_x', date: '2026-03-01', conditions: { ...oldRec.conditions, ssdCm: 90 }, compare: { ...oldRec.compare, sameConditions: false } };
+  const raw = JSON.parse(JSON.stringify({
+    ...newJournal(),
+    machines: [{ id: 'm1', name: 'Линак-1', kind: 'linac', beams: [{ id: 'b6', kind: 'photon', name: '6 МВ', scanBase: { pdd: oldBase, profiles: {} }, scanBaseHistory: [{ kind: 'pdd', date: '2025-01-01', conditions: { ssdCm: 100, fieldCm: [10, 10] }, params: {} }] }] }],
+    scanChecks: [oldRec, other],
+  }));
+  const j = normalizeJournal(raw);
+  assert.deepEqual(Object.keys(depthBasesOf(j, 'b6')), [K10]);
+  assert.equal(depthBaseOf(j, 'b6', K10).key, K10);
+  assert.equal(j.machines[0].beams[0].scanBase.pdd, undefined);
+  assert.deepEqual(j.machines[0].beams[0].scanBase.profiles, {});
+  assert.equal(depthBaseHistory(j, 'b6', K10).length, 1);
+  assert.deepEqual(j.scanChecks.map((r) => r.key), [K10, 'pdd@90@10x10']);
+  assert.deepEqual(depthSeries(j, 'b6', { key: K10 }).points.map((p) => p.status), ['base', 'base', 'ok']);
+  assert.deepEqual(depthSeries(j, 'b6', { key: 'pdd@90@10x10' }).points.map((p) => p.status), ['other']);
+  // повторный перенос ничего не меняет
+  assert.deepEqual(normalizeJournal(JSON.parse(JSON.stringify(j))).machines, j.machines);
 });
 
 test('журнал из файла: NaN-параметры сохраняются как null и читаются обратно', () => {
   const j = setDepthBase(journal(), 'b6', inputOf(photonCurve(0.005, { ssd: 90 }), 'photon'), { today: TODAY }).journal;
   const back = normalizeJournal(JSON.parse(JSON.stringify(j)));
-  assert.equal(depthBaseOf(back, 'b6').params.tpr2010, null);
-  const s = depthSeries(back, 'b6');
+  assert.equal(depthBaseOf(back, 'b6', 'pdd@90@10x10').params.tpr2010, null);
+  const s = depthSeries(back, 'b6', { key: 'pdd@90@10x10' });
   assert.ok(Number.isFinite(s.points[0].value));
   assert.deepEqual(unpackCurve(packCurve([{ x: 1.234567, y: 99.99999 }])), [{ x: 1.23, y: 100 }]);
 });
@@ -169,6 +214,7 @@ test('файл MCC: кривые PDD вида пучка, дата измере�
   const list = pddCurves(parsed, 'photon');
   assert.equal(list.length, 1);
   assert.equal(list[0].other, false);
+  assert.equal(list[0].key, K10);
   assert.equal(pddCurves(parsed, 'electron')[0].other, true);
   assert.equal(fileDateIso(list[0].curve.meta.date), '2023-10-02');
   const a = analyzeDepthCurve(list[0].curve, 'photon');

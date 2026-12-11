@@ -107,8 +107,28 @@ export function analyzeProfile(curve, { fff = false, oafXs = null, key = '' } = 
   return { params, normalized: r.normalized, messages: r.messages ?? [], axis: curve.kind, depthMm: curve.depthMm, key: key || keyOf(curve) };
 }
 
-/** Базы профилей пучка: { ключ: база }. */
-export const profileBasesOf = (j, beamId) => beamOf(j, beamId)?.beam.scanBase?.profiles ?? {};
+/**
+ * База БВФ, поставленная до 0.86.5 (нет области поля fieldRegionHalfMm): неплоскостность, симметрия, наклон и пик
+ * пересчитываются по сохранённой кривой базы по нынешним определениям (Fogliata 2012, 2016), чтобы в таблице и
+ * в сравнении стояли числа одного определения. Ширина, центр, полутень и OAF — как записаны. В журнале не меняется.
+ */
+const FFF_SHAPE = ['unflatness', 'symmetryIec', 'slopeLeftPctPerMm', 'slopeRightPctPerMm', 'peakPositionMm', 'fieldRegionHalfMm', 'renormPct'];
+const upgraded = new WeakMap();
+export function upgradeProfileBase(base) {
+  if (!base?.params?.fff || base.params.fieldRegionHalfMm !== undefined) return base;
+  if (upgraded.has(base)) return upgraded.get(base);
+  let out = base;
+  const pts = unpackCurve(base.curve);
+  if (pts.length >= 7) {
+    const a = analyzeProfile({ kind: base.axis, depthMm: base.depthMm, points: pts }, { fff: true, oafXs: baseOafXs(base), key: base.key });
+    if (!a.error) out = { ...base, params: { ...base.params, ...cleanParams(Object.fromEntries(FFF_SHAPE.map((k) => [k, a.params[k]]))) }, recalculated: true };
+  }
+  upgraded.set(base, out);
+  return out;
+}
+
+/** Базы профилей пучка: { ключ: база } (старые базы БВФ — с пересчитанными параметрами формы). */
+export const profileBasesOf = (j, beamId) => Object.fromEntries(Object.entries(beamOf(j, beamId)?.beam.scanBase?.profiles ?? {}).map(([k, b]) => [k, upgradeProfileBase(b)]));
 export const profileBaseOf = (j, beamId, key) => profileBasesOf(j, beamId)[key] ?? null;
 export const profileBaseHistory = (j, beamId, key = '') =>
   (beamOf(j, beamId)?.beam.scanBaseHistory ?? []).filter((x) => x?.kind === 'profile' && (!key || x.key === key)).slice().sort((a, b) => String(b.setAt).localeCompare(String(a.setAt)));
@@ -218,7 +238,7 @@ export function recordProfileCheck(j, beamId, input, { today = '', tolKey = QUAL
   if (err) return { error: err };
   const found = beamOf(j, beamId);
   const key = input.analyzed.key;
-  const base = found.beam.scanBase?.profiles?.[key] ?? null;
+  const base = upgradeProfileBase(found.beam.scanBase?.profiles?.[key] ?? null);
   if (!base) return { error: L('Для этой оси, глубины и поля у пучка ещё нет базового профиля: сначала сделайте профиль базовым.', 'The beam has no baseline profile for this axis, depth and field yet: make a profile the baseline first.') };
   const cmp = compareProfile(base, input.analyzed, input.conditions, { tolKey });
   const list = j.scanChecks ?? [];
@@ -259,7 +279,7 @@ export function profileRecordStatus(r, tolKey = QUALITY_TOL_DEFAULT) {
 export function profileSeries(j, beamId, key, { tolKey = QUALITY_TOL_DEFAULT } = {}) {
   const found = beamOf(j, beamId);
   if (!found) return null;
-  const bases = [...profileBaseHistory(j, beamId, key), ...(found.beam.scanBase?.profiles?.[key] ? [found.beam.scanBase.profiles[key]] : [])];
+  const bases = [...profileBaseHistory(j, beamId, key), ...(found.beam.scanBase?.profiles?.[key] ? [upgradeProfileBase(found.beam.scanBase.profiles[key])] : [])];
   const points = bases.map((b) => ({ date: b.date, deviation: 0, status: 'base', reason: b.reason, baseSetAt: b.setAt, flat: readParams(b.params).flatnessIec, sym: readParams(b.params).symmetryIec }));
   for (const r of j.scanChecks ?? []) {
     if (r.kind !== 'profile' || r.beamId !== beamId || r.key !== key) continue;
