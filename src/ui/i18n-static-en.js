@@ -1008,6 +1008,7 @@ export const STATIC_EN = {
   "Рентгеновское излучение 10–300 кВ": "X-rays 10–300 kV",
   "AAPM TG-51 — справочное сравнение": "AAPM TG-51, for reference comparison",
   "PDD и профили из файлов сканера": "PDD and profiles from scanner files",
+  "Выходные факторы": "Output factors",
   "Прочие источники": "Other sources",
   "IAEA TRS-398, первое издание · 2000": "IAEA TRS-398, first edition · 2000",
   "Аддендум TG-51 для фотонов · 2014": "TG-51 photon addendum · 2014",

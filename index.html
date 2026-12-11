@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <meta name="theme-color" content="#0d6670">
-<link rel="stylesheet" href="src/ui/styles.css?v=0.87.0">
+<link rel="stylesheet" href="src/ui/styles.css?v=0.88.0">
 </head>
 <body>
 <header class="topbar">
@@ -2719,6 +2719,21 @@
 </main>
 </div>
 
+<div class="module" id="module-of" role="tabpanel" aria-labelledby="tab-dosimetry" hidden>
+<main class="start plates depth ofs">
+    <nav class="subtools" aria-label="Дозиметрия">
+      <a href="#co60" data-module="co60">⁶⁰Co</a>
+      <a href="#photons" data-module="photons">МВ фотоны</a>
+      <a href="#electrons" data-module="electrons">Электроны</a>
+      <a href="#kv" data-module="kv">kV-рентген</a>
+      <a href="#brachy" data-module="brachy">Брахитерапия</a>
+    </nav>
+    <nav class="kv-pages beam-sheets" data-owner="" aria-label="Листы вкладки" data-i18n-skip></nav>
+    <div id="of-root" data-i18n-skip></div>
+    <p class="status-line" id="of-status" role="status"></p>
+</main>
+</div>
+
 <div class="module" id="module-tools" role="tabpanel" aria-labelledby="tab-prep" hidden>
 <main class="layout">
   <form id="cc-sheet" class="sheet" autocomplete="off" novalidate>
@@ -4210,6 +4225,14 @@
         </ul>
       </div>
       <div class="refs-group">
+        <h3>Выходные факторы</h3>
+        <ul class="refs-grid">
+          <li class="ref-item"><span class="ref-cover ref-stub" aria-hidden="true"><span class="ref-stub-pub">IAEA</span><span class="ref-stub-title">TRS-483: Dosimetry of small static fields</span><span class="ref-stub-year">Vienna · 2017</span></span><div class="ref-body"><p class="ref-short">IAEA TRS-483 · 2017</p><p class="ref-cite">International Atomic Energy Agency 2017 Dosimetry of Small Static Fields Used in External Beam Radiotherapy: An International Code of Practice for Reference and Relative Dose Determination. Technical Reports Series No. 483. Vienna: IAEA.</p></div></li>
+          <li class="ref-item"><span class="ref-cover ref-stub" aria-hidden="true"><span class="ref-stub-pub">AAPM</span><span class="ref-stub-title">MPPG 5.b: TPS dose calculations</span><span class="ref-stub-year">JACMP · 2022</span></span><div class="ref-body"><p class="ref-short">AAPM MPPG 5.b · 2022</p><p class="ref-cite">Geurts M W, Jacqmin D J, Jones L E, Kry S F, Mihailidis D N, Ohrt J D, Ritter T, Smilowitz J B and Wingreen N E 2022 AAPM Medical Physics Practice Guideline 5.b: Commissioning and QA of treatment planning dose calculations — megavoltage photon and electron beams. J. Appl. Clin. Med. Phys. 23 e13641. doi:<a href="https://doi.org/10.1002/acm2.13641" target="_blank" rel="noopener">10.1002/acm2.13641</a></p></div></li>
+          <li class="ref-item"><span class="ref-cover ref-stub" aria-hidden="true"><span class="ref-stub-pub">Sterling et al.</span><span class="ref-stub-title">Equivalent square 4A/P</span><span class="ref-stub-year">Br. J. Radiol. · 1964</span></span><div class="ref-body"><p class="ref-short">Sterling et al., Br. J. Radiol. · 1964</p><p class="ref-cite">Sterling T D, Perry H and Katz L 1964 Automation of radiation treatment planning. IV. Derivation of a mathematical expression for the per cent depth dose surface of cobalt 60 beams and visualisation of multiple field dose distributions. Br. J. Radiol. 37 544–50. doi:<a href="https://doi.org/10.1259/0007-1285-37-439-544" target="_blank" rel="noopener">10.1259/0007-1285-37-439-544</a></p></div></li>
+        </ul>
+      </div>
+      <div class="refs-group">
         <h3>AAPM TG-51 — справочное сравнение</h3>
         <ul class="refs-grid">
           <li class="ref-item"><img class="ref-cover" src="img/refs/tg51.webp" width="100" height="135" alt="" loading="lazy" decoding="async"><div class="ref-body"><p class="ref-short">AAPM TG-51 · 1999</p><p class="ref-cite">Almond P R, Biggs P J, Coursey B M, Hanson W F, Huq M S, Nath R and Rogers D W O 1999 AAPM's TG-51 protocol for clinical reference dosimetry of high-energy photon and electron beams. Med. Phys. 26 1847–70. doi:<a href="https://doi.org/10.1118/1.598691" target="_blank" rel="noopener">10.1118/1.598691</a></p></div></li>
@@ -4274,6 +4297,6 @@
   <div class="dlg-body" id="kv-din-body"></div>
 </dialog>
 
-<script type="module" src="src/ui/app.js?v=0.87.0"></script>
+<script type="module" src="src/ui/app.js?v=0.88.0"></script>
 </body>
 </html>

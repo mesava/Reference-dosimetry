@@ -30,6 +30,7 @@ import { initHistory, historyStatus, setHistoryBridge, showBrachyInHistory } fro
 import { initSession, renderSessionPage, sessionStatus, setSessionSheet, sessionInfo, sessionLastKind } from './session-ui.js';
 import { initPlates, renderPlatesPage, platesStatus, platesLastKind } from './plates-ui.js';
 import { initDepth, renderDepthPage, depthStatus } from './depth-dose-ui.js';
+import { initOf, renderOfPage, ofStatus } from './output-factors-ui.js';
 import { initBrachy, renderBrachy, brachyStatus, openBrachyRecord } from './brachy-ui.js';
 
 const TAB_KEY = 'reference-dosimetry.tab';
@@ -56,6 +57,8 @@ const MODULES = {
   plates: { title: (kind) => `${{ cobalt: '⁶⁰Co', electron: L('Электроны', 'Electrons') }[kind] ?? L('МВ фотоны', 'MV photons')} — ${L('проверка выхода в пластинах', 'output check in plates')}`, file: '-', importData: () => {}, status: (t) => platesStatus(t), tab: 'dosimetry', proto: false },
   // адрес #photons/depth, #electrons/depth (с 0.85.0; профили — с 0.86.0): PDD и профили из файлов сканера
   depth: { title: (kind) => `${kind === 'electron' ? L('Электроны', 'Electrons') : L('МВ фотоны', 'MV photons')} — ${L('PDD и профили', 'PDD and profiles')}`, file: '-', importData: () => {}, status: (t) => depthStatus(t), tab: 'dosimetry', proto: false },
+  // адрес #co60/of, #photons/of, #electrons/of (с 0.88.0): выходные факторы — показания, база, сравнение, тренд
+  of: { title: (kind) => `${{ cobalt: '⁶⁰Co', electron: L('Электроны', 'Electrons') }[kind] ?? L('МВ фотоны', 'MV photons')} — ${L('выходные факторы', 'output factors')}`, file: '-', importData: () => {}, status: (t) => ofStatus(t), tab: 'dosimetry', proto: false },
   jaffe: { title: () => L('Инструменты — график Яффе', 'Tools — Jaffé plot'), file: 'jaffe', importData: importJaffe, status: jaffeStatus, tab: 'prep' },
   tools: { title: () => L('Инструменты — перекрёстная калибровка', 'Tools — cross-calibration'), file: 'crosscal', importData: importCrossCal, status: crossCalStatus, tab: 'prep' },
   edepth: { title: () => L('Инструменты — кривая дозы электронов', 'Tools — electron depth dose'), file: 'edepth', importData: importEdepth, status: edepthStatus, tab: 'prep' },
@@ -85,6 +88,8 @@ const TAB_OF_KIND = { cobalt: 'co60', photon: 'photons', electron: 'electrons' }
 const SESSION_TABS = ['photons', 'electrons'];
 // лист «PDD и профили» (с 0.85.0, до 0.86.0 — «Глубинная доза») — у вкладок ускорительных пучков
 const DEPTH_TABS = ['photons', 'electrons'];
+// лист «Выходные факторы» (с 0.88.0) — у всех вкладок пучков
+const OF_TABS = ['co60', 'photons', 'electrons'];
 // последний открытый лист вкладки пучков: щелчок по подвкладке возвращает к нему
 const sheetKey = (tab) => `reference-dosimetry.sheet.${tab}`;
 
@@ -98,13 +103,14 @@ function resolveRoute(raw) {
     const kind = BEAM_TABS[head];
     if (sub === 'plates') return { module: 'plates', owner: head, sheet: 'plates', kind, route: `${head}/plates` };
     if (sub === 'depth' && DEPTH_TABS.includes(head)) return { module: 'depth', owner: head, sheet: 'depth', kind, route: `${head}/depth` };
+    if (sub === 'of' && OF_TABS.includes(head)) return { module: 'of', owner: head, sheet: 'of', kind, route: `${head}/of` };
     if (sub === 'session' && SESSION_TABS.includes(head)) {
       if (sub2 === 'plan') return { module: 'session', owner: head, sheet: 'session', kind, route: `${head}/session/plan` };
       return { module: sessionInfo(kind).active ? head : 'session', owner: head, sheet: 'session', kind, route: `${head}/session` };
     }
     return { module: head, owner: head, sheet: 'single', kind, route: head };
   }
-  if (!MODULES[head] || head === 'session' || head === 'plates' || head === 'depth') return null;
+  if (!MODULES[head] || head === 'session' || head === 'plates' || head === 'depth' || head === 'of') return null;
   // #brachy/log (лист «Журнал» до 0.79.0) — записи брахитерапии в «Журнале и трендах»
   if (head === 'brachy' && sub === 'log') return { module: 'history', owner: 'history', sheet: '', kind: '', route: 'history', brachyLog: true };
   // #kv/timer, #brachy/phantom — подраздел и его лист
@@ -119,6 +125,7 @@ function sheetsHtml(owner, sheet) {
   if (SESSION_TABS.includes(owner)) items.push([`${owner}/session`, 'session', L('Сеанс: все энергии', 'Session: all energies')]);
   items.push([`${owner}/plates`, 'plates', L('В пластинах', 'In plates')]);
   if (DEPTH_TABS.includes(owner)) items.push([`${owner}/depth`, 'depth', L('PDD и профили', 'PDD and profiles')]);
+  if (OF_TABS.includes(owner)) items.push([`${owner}/of`, 'of', L('Выходные факторы', 'Output factors')]);
   return items
     .map(([to, key, text]) => {
       // начатый сеанс — точка и ход на ярлыке
@@ -218,6 +225,7 @@ function showModule(raw) {
   if (name === 'session') renderSessionPage(r.kind);
   if (name === 'plates') renderPlatesPage(r.kind);
   if (name === 'depth') renderDepthPage(r.kind);
+  if (name === 'of') renderOfPage(r.kind);
   // kV-рентген: лист из адреса #kv/<лист> или тот, с которым работали
   if (name === 'kv') kvShown();
   if (name === 'brachy') renderBrachy(r.route.split('/')[1]);
@@ -513,6 +521,7 @@ function init() {
   });
   initPlates();
   initDepth();
+  initOf();
   initBrachy();
   setUncSources({ co60: cobaltUncSource, photons: photonsUncSource, electrons: electronsUncSource, kv: kvUncSource });
   initTransfer();

@@ -63,7 +63,7 @@ test('глубинная доза: база, измерение в допуск�
   await page.goto(`${server.url}/index.html#photons/depth`);
   await page.waitForSelector('#sc_beam');
   const norm = (xs) => xs.map((t) => t.replace(/\s+/g, ' ').trim());
-  assert.deepEqual(norm(await page.locator('#module-depth .beam-sheets a').allInnerTexts()), ['Одна энергия', 'Сеанс: все энергии', 'В пластинах', 'PDD и профили']);
+  assert.deepEqual(norm(await page.locator('#module-depth .beam-sheets a').allInnerTexts()), ['Одна энергия', 'Сеанс: все энергии', 'В пластинах', 'PDD и профили', 'Выходные факторы']);
   assert.equal(await page.locator('#module-depth .beam-sheets a[aria-current]').innerText(), 'PDD и профили');
   assert.match(await page.title(), /МВ фотоны — PDD и профили/);
   const root = page.locator('#depth-root');

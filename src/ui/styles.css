@@ -2036,3 +2036,18 @@ table.kv-prot-sign tr.sig-cap td { padding: 1px 0 0; font-size: 10.5px; color: v
 .depth .sc-bases .sc-base-del { display: inline-block; margin-top: 4px; padding: 0; font-size: 13px; }
 .depth .sc-bases .sc-key { font-weight: 600; }
 .depth .sc-bases .sc-th-sub { display: block; margin-top: 1px; font: 400 11px var(--font-body); text-transform: none; letter-spacing: 0; white-space: nowrap; }
+/* Лист «Выходные факторы» (0.88.0): таблица показаний с полями ввода и рассчитанными столбцами */
+.ofs .of-rows th, .ofs .of-rows td { vertical-align: middle; }
+.ofs .of-rows input.of-in { width: 100%; min-width: 3.5em; padding: 5px 6px; font: inherit; }
+.ofs .of-rows input.of-in.n { max-width: 5.5em; }
+.ofs .of-rows input.of-in.m { min-width: 7em; }
+.ofs .of-rows td.of-ref { width: 1%; text-align: center; }
+.ofs .of-rows td.of-ref input { width: 16px; height: 16px; accent-color: var(--accent); }
+.ofs .of-rows td.v { white-space: nowrap; }
+.ofs .of-rows td.small { font-size: 12px; white-space: normal; }
+.ofs .of-rows tr.st-out-row td { background: color-mix(in srgb, var(--warn) 7%, transparent); }
+.ofs .of-row-actions { flex-wrap: wrap; }
+.ofs .of-paste, .ofs .of-cur { margin-top: 6px; }
+.ofs .of-paste summary, .ofs .of-cur summary { cursor: pointer; font-size: 13.5px; color: var(--muted); }
+.ofs .of-paste textarea { width: 100%; font: 13px var(--font-mono); }
+.ofs .of-base-rows { max-width: 420px; }

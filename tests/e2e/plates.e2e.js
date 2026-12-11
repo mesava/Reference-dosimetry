@@ -41,12 +41,12 @@ test('в пластинах: привязка к калибровке в вод�
   assert.match(await page.locator('#plates-root').innerText(), /нужны аппарат и его пучки фотонов в журнале/);
   const norm = (xs) => xs.map((t) => t.replace(/\s+/g, ' ').trim());
   assert.deepEqual(norm(await page.locator('#module-plates .subtools a').allInnerTexts()), ['⁶⁰Co', 'МВ фотоны', 'Электроны', 'kV-рентген', 'Брахитерапия']);
-  assert.deepEqual(norm(await page.locator('#module-plates .beam-sheets a').allInnerTexts()), ['Одна энергия', 'Сеанс: все энергии', 'В пластинах', 'PDD и профили']);
+  assert.deepEqual(norm(await page.locator('#module-plates .beam-sheets a').allInnerTexts()), ['Одна энергия', 'Сеанс: все энергии', 'В пластинах', 'PDD и профили', 'Выходные факторы']);
   assert.equal(await page.locator('#module-plates .beam-sheets a[aria-current]').innerText(), 'В пластинах');
   // у ⁶⁰Co — «В воде» и «В пластинах», без сеанса
   await page.goto(`${server.url}/index.html#co60`);
   await pause();
-  assert.deepEqual(norm(await page.locator('#module-co60 .beam-sheets a').allInnerTexts()), ['В воде', 'В пластинах']);
+  assert.deepEqual(norm(await page.locator('#module-co60 .beam-sheets a').allInnerTexts()), ['В воде', 'В пластинах', 'Выходные факторы']);
   await page.locator('#module-co60 .beam-sheets a', { hasText: 'В пластинах' }).click();
   await pause();
   assert.equal(await page.evaluate(() => location.hash), '#co60/plates');

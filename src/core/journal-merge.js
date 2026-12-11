@@ -114,6 +114,7 @@ const PART = {
   kvRecords: () => L('запись kV', 'kV record'),
   sourceChecks: () => L('проверка контрольным источником', 'check-source check'),
   scanChecks: () => L('измерение PDD или профиля', 'PDD or profile measurement'),
+  ofChecks: () => L('измерение выходных факторов', 'output factor measurement'),
 };
 
 /** Название элемента журнала для текста конфликта. */

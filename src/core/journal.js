@@ -324,6 +324,12 @@ export function normalizeJournal(obj) {
     // измерения PDD до 0.87.0 — без ключа: ключ по условиям измерения (core/scan-keys.js)
     .map((x) => (x.kind === 'pdd' && !x.key ? { ...x, key: pddKey(x.conditions) } : x))
     .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  // измерения выходных факторов (core/output-factors.js, с 0.88.0): выходные факторы полей и отличие от базовой таблицы
+  // пучка (beam.ofBase[ключ геометрии], прежние — beam.ofBaseHistory)
+  j.ofChecks = arr(obj.ofChecks)
+    .filter((x) => x && typeof x === 'object')
+    .map((x) => withId({ ...x, rows: arr(x.rows).filter((r) => r && typeof r === 'object'), summary: { ...(x.summary || {}) }, conditions: { ...(x.conditions || {}) } }, 'of'))
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
   // записи рентгенотерапевтических аппаратов (core/kv-records.js, с 0.46.0): измерение аппарата в один день — вкладка kV и итоги
   j.kvRecords = arr(obj.kvRecords)
     .filter((r) => r && typeof r === 'object')
