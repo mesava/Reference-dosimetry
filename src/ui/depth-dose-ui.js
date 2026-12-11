@@ -5,12 +5,12 @@
 // Базовая кривая хранится у пучка журнала, измерения — в журнале (j.scanChecks) параметрами; загруженный файл —
 // только в памяти страницы; черновик полей (свой у каждого вида пучков) — в этом браузере.
 import { L } from '../core/i18n.js';
-import { parseMeasurement } from '../core/bd-import.js';
+import { parseMeasurement, parseDelimited } from '../core/bd-import.js';
 import { interp } from '../core/bd-analysis.js';
 import {
   BASE_REASONS, baseReasonText, pddCurves, curveLabel, fileDateIso, analyzeDepthCurve, curveConditions, compareWithBase,
   depthBaseOf, depthBasesOf, depthBaseHistory, depthKeys, pddKeyText, parsePddKey, setDepthBase, removeDepthBase, recordDepthCheck, removeDepthCheck,
-  depthSeries, unpackCurve, readParams,
+  depthSeries, unpackCurve, readParams, conditionsFromName, withManualConditions,
 } from '../core/depth-dose.js';
 import {
   profileCurves, profileAxisText, parseProfileKey, analyzeProfile, profileBasesOf, profileBaseOf, profileBaseHistory, baseOafXs,
@@ -19,6 +19,7 @@ import {
 import { QUALITY_TOLS, QUALITY_TOL_DEFAULT } from '../core/journal-quality.js';
 import { $, esc, fmt, fmtSigned, richText, today, armButton } from './common.js';
 import { makeCombo } from './widgets.js';
+import { parseNumber } from '../core/units.js';
 import { getJournal, updateJournal, onJournal } from './journal-store.js';
 import { fmtDate, monthLabel, monthTicks, dayToIso } from './journal-common.js';
 import { scatterChart, legendSwatch } from './chart.js';
@@ -28,13 +29,14 @@ import { depthTip } from './depth-tips.js';
 const KEY = 'reference-dosimetry.depth';
 const QTOL_KEY = 'reference-dosimetry.qualityTol';
 const KINDS = ['photon', 'electron'];
-const DRAFT_DEFAULTS = { machineId: '', beamId: '', staff: '', notes: '', reason: '', quantity: '', mode: 'pdd', profKey: '', showKeys: null, pddKey: '', pddShow: null };
+const DRAFT_DEFAULTS = { machineId: '', beamId: '', staff: '', notes: '', reason: '', quantity: '', mode: 'pdd', profKey: '', showKeys: null, pddKey: '', pddShow: null, tableText: '', tableUnit: 'mm', tableAxis: 'x', tableDepth: '10', tableSrc: '' };
 const drafts = Object.fromEntries(KINDS.map((k) => [k, { ...DRAFT_DEFAULTS }]));
 let kind = 'photon';
 let draft = drafts[kind];
 let lastKind = 'photon';
 let statusEl = null;
-// загруженный файл: { name, parsed, list, index, date } — только в памяти страницы; list — кривые вида листа (PDD или профили)
+// загруженный файл: { name, parsed, list, index, date, manual, raw, fromName, pasted } — только в памяти страницы; list — кривые
+// вида листа (PDD или профили) с условиями, введёнными вручную (manual — по индексу кривой файла, raw — как набрано в полях)
 let loaded = null;
 let measDate = '';
 let replacing = false;
@@ -108,6 +110,39 @@ const tolText = (tk) => {
 };
 /** Список кривых файла для вида листа. */
 const listFor = (parsed) => (isProfile() ? profileCurves(parsed, kind) : pddCurves(parsed, kind));
+/** Список кривых загруженного файла заново — с условиями, введёнными вручную; выбранная кривая остаётся выбранной. */
+function rebuildList() {
+  if (!loaded) return;
+  const cur = loaded.list?.[loaded.index]?.index;
+  loaded.list = listFor(withManualConditions(loaded.parsed, loaded.manual));
+  const i = loaded.list.findIndex((x) => x.index === cur);
+  loaded.index = i >= 0 ? i : Math.max(0, loaded.list.findIndex((x) => !x.other));
+}
+/** Условия, набранные в полях (строки), — для withManualConditions. */
+const manualOf = (raw = {}) => ({
+  ssdCm: parseNumber(raw.ssd ?? ''),
+  fieldCm: [parseNumber(raw.fx ?? ''), parseNumber(raw.fy ?? '')],
+  applicator: raw.app ?? '',
+  wedge: parseNumber(raw.wedge ?? ''),
+});
+/** Условие кривой так, как оно записано в файле, — строкой для поля ('' — нет в файле). */
+function fileCond(curve, f) {
+  const m = curve?.meta ?? {};
+  if (f === 'app') return String(m.applicator ?? '');
+  const v = f === 'ssd' ? m.ssdCm : f === 'fx' ? m.fieldCm?.[0] : f === 'fy' ? (Number.isFinite(m.fieldCm?.[1]) ? m.fieldCm[1] : m.fieldCm?.[0]) : m.wedge;
+  return Number.isFinite(v) ? fmt(v, v % 1 ? 1 : 0) : '';
+}
+const has = (v) => v != null && String(v).trim() !== '';
+/** Таблица, вставленная из Excel или СП: два числа в строке через табуляцию, «;» или пробелы (десятичная запятая допускается). */
+function normalizeTable(text) {
+  return String(text ?? '').split(/\r?\n/).map((line) => {
+    const t = line.trim();
+    if (!t) return '';
+    const parts = /[\t;]/.test(t) ? t.split(/\s*[\t;]\s*/) : t.split(/\s+/);
+    return parts.map((x) => x.replace(/,$/, '')).filter(Boolean).join('\t');
+  }).join('\n');
+}
+
 /** Ключ кривой одной строкой: у профиля — ось, глубина, поле; у PDD — РИП, поле, аппликатор, клин. */
 const kText = (key) => (isProfile() ? keyText(key) : pddKeyText(key));
 /** База пучка по ключу кривой — для вида листа. */
@@ -320,11 +355,11 @@ function fileCardHtml(j, c) {
   const one = list.length === 1 ? ` (${kText(list[0].key)})` : '';
   const fileLine = loaded
     ? list.length
-      ? `<p class="sub-hint">${esc(L('Файл', 'File'))} «${esc(loaded.name)}»: ${esc(prof ? L(`профилей — ${list.length}`, `profiles: ${list.length}`) : L(`кривых PDD — ${list.length}`, `PDD curves: ${list.length}`))}${esc(one)}${loaded.date ? `; ${esc(L('дата в файле', 'date in the file'))} ${esc(fmtDate(loaded.date))}` : ''}.</p>`
-      : `<p class="jlink-st warn">${esc(prof ? L(`В файле «${loaded.name}» нет профилей с осью и глубиной.`, `The file “${loaded.name}” has no profiles with an axis and depth.`) : L(`В файле «${loaded.name}» нет кривых глубинной дозы (PDD).`, `The file “${loaded.name}” has no depth-dose (PDD) curves.`))}</p>`
+      ? `<p class="sub-hint">${loaded.pasted ? `${esc(L('Таблица', 'Table'))}${loaded.src ? ` (${esc(loaded.src)})` : ''}` : `${esc(L('Файл', 'File'))} «${esc(loaded.name)}»`}: ${esc(prof ? L(`профилей — ${list.length}`, `profiles: ${list.length}`) : L(`кривых PDD — ${list.length}`, `PDD curves: ${list.length}`))}${esc(one)}${loaded.date ? `; ${esc(L('дата в файле', 'date in the file'))} ${esc(fmtDate(loaded.date))}` : ''}.</p>`
+      : `<p class="jlink-st warn">${esc(loaded.pasted ? L('В таблице нет кривой этого вида.', 'The table has no curve of this type.') : prof ? L(`В файле «${loaded.name}» нет профилей с осью и глубиной.`, `The file “${loaded.name}” has no profiles with an axis and depth.`) : L(`В файле «${loaded.name}» нет кривых глубинной дозы (PDD).`, `The file “${loaded.name}” has no depth-dose (PDD) curves.`))}</p>`
     : '';
   const fields = loaded && list.length
-    ? `<div class="grid">${pick}${qSel}
+    ? `<div class="grid">${pick}${qSel}</div>${condHtml(curItem)}<div class="grid">
         <div class="field"><label for="sc_date">${esc(L('Дата измерения', 'Measurement date'))}</label><input type="date" id="sc_date" value="${esc(measDate || loaded.date || today())}"></div>
         <div class="field span-2"><label for="sc_staff">${esc(L('Сотрудники', 'Staff'))}</label><div class="combo" data-list="staff"><input type="text" id="sc_staff" data-d="staff" value="${esc(draft.staff)}"></div></div>
         <div class="field span-2"><label for="sc_notes">${esc(L('Примечание', 'Notes'))}</label><input type="text" id="sc_notes" data-d="notes" value="${esc(draft.notes)}"></div>
@@ -333,11 +368,56 @@ function fileCardHtml(j, c) {
       ${actionsHtml(base)}${batchHtml(j, c)}`
     : '';
   return `<section class="start-card plates-card"><h2><span class="step-no">3</span> ${esc(L('Новое измерение', 'New measurement'))}</h2>
-    <div class="actions sc-file"><button type="button"${loaded ? '' : ' class="primary"'} data-dd="file">${esc(loaded ? L('Другой файл…', 'Another file…') : L('Загрузить файл сканера…', 'Load a scanner file…'))}</button><input type="file" id="sc_file" accept=".mcc,.txt,.snctxt,.sncxml,.xml,.asc,.csv,.tsv,.dat" hidden>${loaded ? `<button type="button" data-dd="clear">${esc(L('Убрать файл', 'Remove the file'))}</button>` : ''}</div>
+    <div class="actions sc-file"><button type="button"${loaded ? '' : ' class="primary"'} data-dd="file">${esc(loaded ? L('Другой файл…', 'Another file…') : L('Загрузить файл сканера…', 'Load a scanner file…'))}</button><input type="file" id="sc_file" accept=".mcc,.txt,.snctxt,.sncxml,.xml,.asc,.csv,.tsv,.dat" hidden>${loaded ? `<button type="button" data-dd="clear">${esc(loaded.pasted ? L('Убрать таблицу', 'Remove the table') : L('Убрать файл', 'Remove the file'))}</button>` : ''}</div>
     <p class="sub-hint">${esc(prof
       ? L('Форматы: PTW MCC (BEAMSCAN, MEPHYSTO), Sun Nuclear SNCTXT и XML (.sncxml), IBA ASCII (.asc), Oncentra — в них записаны ось и глубина профиля. Из файла берутся профили поперёк, вдоль и по диагонали; при нескольких — выберите нужный. Положение фантома и детектор — как у базы: оси берутся как в файле.', 'Formats: PTW MCC (BEAMSCAN, MEPHYSTO), Sun Nuclear SNCTXT and XML (.sncxml), IBA ASCII (.asc), Oncentra: they record the profile axis and depth. Crossline, inline and diagonal profiles are taken from the file; if there are several, pick one. Phantom setup and detector as for the baseline: the axes are taken as in the file.')
       : L('Форматы: PTW MCC (BEAMSCAN, MEPHYSTO), Sun Nuclear SNCTXT и XML (.sncxml), IBA ASCII (.asc), Oncentra, два столбца «глубина значение» (CSV или TXT, глубина в мм). Из файла берутся кривые PDD; при нескольких — выберите нужную.', 'Formats: PTW MCC (BEAMSCAN, MEPHYSTO), Sun Nuclear SNCTXT and XML (.sncxml), IBA ASCII (.asc), Oncentra, two columns “depth value” (CSV or TXT, depth in mm). PDD curves are taken from the file; if there are several, pick one.'))}</p>
-    ${fileLine}${fields}</section>`;
+    ${pasteHtml()}${fileLine}${fields}</section>`;
+}
+
+/** Условия кривой: из файла, а если их там нет — вручную (с 0.88.1); по ним выбирается база тех же условий. */
+function condHtml(item) {
+  if (!item || !loaded) return '';
+  const orig = loaded.parsed.curves[item.index];
+  const raw = loaded.raw[item.index] ?? {};
+  const val = (f) => (has(raw[f]) ? raw[f] : fileCond(orig, f));
+  const ph = esc(L('нет в файле', 'not in the file'));
+  const inp = (f, label, tip = '') => `<div class="field"><label for="sc_c_${f}"${tip}>${esc(label)}</label><input type="text"${f === 'app' ? '' : ' inputmode="decimal"'} id="sc_c_${f}" data-cond="${f}" value="${esc(val(f))}" placeholder="${loaded.pasted ? '' : ph}"></div>`;
+  const missing = [
+    !has(val('ssd')) && !isProfile() ? L('РИП', 'SSD') : '',
+    !has(val('fx')) ? L('размер поля', 'field size') : '',
+  ].filter(Boolean);
+  const named = loaded.fromName?.[item.index];
+  const hint = missing.length
+    ? `<p class="jlink-st warn">${esc(loaded.pasted
+      ? L(`Укажите ${missing.join(' и ')}: по ним кривая сравнивается с базой тех же условий.`, `Enter the ${missing.join(' and ')}: the curve is compared with the baseline of the same conditions by them.`)
+      : L(`В файле не записаны ${missing.join(' и ')} — введите их: по ним кривая сравнивается с базой тех же условий.`, `The file does not record the ${missing.join(' and ')}: enter them, the curve is compared with the baseline of the same conditions by them.`))}</p>`
+    : '';
+  const nameHint = named ? `<p class="sub-hint">${esc(L(`РИП и поле, которых нет в файле, взяты из его имени «${loaded.name}» — проверьте.`, `The SSD and field missing in the file are taken from its name “${loaded.name}”: check them.`))}</p>` : '';
+  return `<div class="sc-cond"><p class="sc-cond-h"${depthTip('cond')}>${esc(L('Условия кривой', 'Curve conditions'))}</p><div class="grid">
+      ${inp('ssd', L('РИП, см', 'SSD, cm'))}${inp('fx', L('Поле X, см', 'Field X, cm'))}${inp('fy', L('Поле Y, см', 'Field Y, cm'))}
+      ${isElectron() ? inp('app', L('Аппликатор', 'Applicator')) : inp('wedge', L('Клин, °', 'Wedge, °'))}</div>${hint}${nameHint}</div>`;
+}
+
+/** Ввод кривой таблицей — из системы планирования, Excel или вручную (с 0.88.1), как на листе «Выходные факторы». */
+function pasteHtml() {
+  const prof = isProfile();
+  const unitSel = `<select id="sc_tunit" data-d="tableUnit">${opt('mm', L('мм', 'mm'), draft.tableUnit)}${opt('cm', L('см', 'cm'), draft.tableUnit)}</select>`;
+  const profFields = prof
+    ? `<div class="field"><label for="sc_taxis">${esc(L('Ось профиля', 'Profile axis'))}</label><select id="sc_taxis" data-d="tableAxis">${opt('x', profileAxisText('x'), draft.tableAxis)}${opt('y', profileAxisText('y'), draft.tableAxis)}</select></div>
+      <div class="field"><label for="sc_tdepth">${esc(L('Глубина профиля, см', 'Profile depth, cm'))}</label><input type="text" inputmode="decimal" id="sc_tdepth" data-d="tableDepth" value="${esc(draft.tableDepth)}"></div>`
+    : '';
+  return `<details class="sc-paste"${!loaded && has(draft.tableText) ? ' open' : ''}><summary>${esc(L('Ввести кривую таблицей (из системы планирования, Excel или вручную)', 'Enter a curve as a table (from the TPS, Excel or by hand)'))}</summary>
+    <div class="grid">
+      <div class="field span-2"><label for="sc_table"${depthTip('table')}>${esc(prof ? L('Таблица: положение; значение', 'Table: position; value') : L('Таблица: глубина; значение', 'Table: depth; value'))}</label><textarea id="sc_table" data-d="tableText" rows="6" spellcheck="false" placeholder="${esc(prof ? '-60\t3,1\n-50\t48,2\n-45\t96,5\n…' : '0\t48,5\n5\t89,1\n10\t98,9\n15\t100\n…')}">${esc(draft.tableText)}</textarea></div>
+      <div class="field"><label for="sc_tsrc">${esc(L('Откуда', 'Source'))}</label><input type="text" id="sc_tsrc" data-d="tableSrc" value="${esc(draft.tableSrc)}" placeholder="${esc(L('Eclipse, Monaco, сканер…', 'Eclipse, Monaco, scanner…'))}"></div>
+      <div class="field"><label for="sc_tunit">${esc(prof ? L('Положение в', 'Position in') : L('Глубина в', 'Depth in'))}</label>${unitSel}</div>
+      ${profFields}
+    </div>
+    <p class="sub-hint">${esc(prof
+      ? L('В строке — положение и значение через табуляцию, «;» или пробел (можно скопировать два столбца из Excel или системы планирования), не меньше 7 точек. Значения — в любых единицах: профиль нормируется на ось. Размер поля, РИП и клин — в полях «Условия кривой» после «Принять таблицу».', 'Each line: position and value separated by a tab, “;” or a space (two columns can be copied from Excel or the TPS), at least 7 points. Values in any units: the profile is normalized to the axis. Field size, SSD and wedge go in “Curve conditions” after “Accept the table”.')
+      : L('В строке — глубина и значение через табуляцию, «;» или пробел (можно скопировать два столбца из Excel или системы планирования), не меньше 5 точек. Значения — в любых единицах: кривая нормируется на максимум. РИП, поле и клин — в полях «Условия кривой» после «Принять таблицу».', 'Each line: depth and value separated by a tab, “;” or a space (two columns can be copied from Excel or the TPS), at least 5 points. Values in any units: the curve is normalized to the maximum. SSD, field and wedge go in “Curve conditions” after “Accept the table”.'))}</p>
+    <div class="actions"><button type="button" data-dd="paste">${esc(L('Принять таблицу', 'Accept the table'))}</button></div></details>`;
 }
 
 /** Кривые файла (своего вида излучения и вида листа): без базы и с базой у пучка. */
@@ -542,7 +622,8 @@ function renderProfileResult(j, c, out, a) {
       <p class="sub-hint">${Number.isFinite(cmp.ddMaxPct) ? `<span${depthTip('dd')}>${esc(L(`Справочно: наибольшая разность профилей DD = ${fmt(cmp.ddMaxPct, 2)} % значения на оси; γ 1 %/1 мм — ${fmt(cmp.gamma11Pct, 1)} % точек`, `For reference: largest profile difference DD = ${fmt(cmp.ddMaxPct, 2)}% of the axis value; γ 1%/1 mm: ${fmt(cmp.gamma11Pct, 1)}% of points`))}</span>.` : ''}</p>`
     : '';
   const note = base ? '' : `<p class="start-note">${esc(L(`Для «${keyText(a.key)}» базового профиля у пучка ещё нет: этот профиль можно сделать базовым.`, `The beam has no baseline profile for “${keyText(a.key)}” yet: this profile can be made the baseline.`))}</p>`;
-  const cond = `<p class="sub-hint">${esc(L('Условия профиля', 'Profile conditions'))}: ${esc(keyText(a.key))}, ${esc(conditionsText(a.conditions, { noField: true }))}${base ? `; ${esc(L('у базы', 'baseline'))}: ${esc(conditionsText(base.conditions, { noField: true }))}` : ''}.</p>`;
+  const extra = conditionsText(a.conditions, { noField: true });
+  const cond = `<p class="sub-hint">${esc(L('Условия профиля', 'Profile conditions'))}: ${esc(keyText(a.key))}${extra !== '—' ? `, ${esc(extra)}` : ''}${base ? `; ${esc(L('у базы', 'baseline'))}: ${esc(conditionsText(base.conditions, { noField: true }))}` : ''}.</p>`;
   const warns = [
     ...(a.item.curve.warnings ?? []).map((t) => ({ level: 'info', text: t })),
     ...a.messages,
@@ -883,36 +964,90 @@ function readFile(file) {
       status(parsed.error);
       return;
     }
-    const pdd = pddCurves(parsed, kind);
-    const prof = profileCurves(parsed, kind);
-    if (!pdd.length && !prof.length) {
-      status(L(`В файле «${file.name}» нет ни кривых глубинной дозы (PDD), ни профилей.`, `The file “${file.name}” has neither depth-dose (PDD) curves nor profiles.`));
-      return;
-    }
-    // в файле только кривые другого вида — переключить лист на них
-    let switched = false;
-    if (isProfile() ? !prof.length : !pdd.length) {
-      draft.mode = isProfile() ? 'pdd' : 'profile';
-      switched = true;
-    }
-    const list = isProfile() ? prof : pdd;
-    // по умолчанию — первая кривая вида пучка
-    const first = Math.max(0, list.findIndex((x) => !x.other));
-    loaded = { name: file.name, parsed, list, index: first, date: fileDateIso(list[first].curve.meta?.date) };
-    setSelKey(list[first].key);
-    measDate = '';
-    replacing = false;
-    draft.quantity = '';
-    persist();
-    render();
-    status(switched
-      ? isProfile()
-        ? L(`Файл «${file.name}» загружен: в нём только профили — лист переключён на «Профили».`, `The file “${file.name}” has been loaded: it has only profiles, so the sheet has switched to “Profiles”.`)
-        : L(`Файл «${file.name}» загружен: в нём только PDD — лист переключён на «PDD».`, `The file “${file.name}” has been loaded: it has only PDD curves, so the sheet has switched to “PDD”.`)
-      : L(`Файл «${file.name}» загружен.`, `The file “${file.name}” has been loaded.`));
+    useParsed(parsed, file.name);
   };
   reader.onerror = () => status(L('Не удалось прочитать файл.', 'Could not read the file.'));
   reader.readAsText(file);
+}
+
+/** Разобранный файл или таблица — в лист: список кривых, РИП и поле из имени файла, если их нет в самом файле. */
+function useParsed(parsed, name, { pasted = false, src = '' } = {}) {
+  const pdd = pddCurves(parsed, kind);
+  const prof = profileCurves(parsed, kind);
+  if (!pdd.length && !prof.length) {
+    status(pasted
+      ? isProfile() ? L('В таблице меньше 7 точек «положение значение».', 'The table has fewer than 7 “position value” points.') : L('В таблице меньше 5 точек «глубина значение».', 'The table has fewer than 5 “depth value” points.')
+      : L(`В файле «${name}» нет ни кривых глубинной дозы (PDD), ни профилей.`, `The file “${name}” has neither depth-dose (PDD) curves nor profiles.`));
+    return;
+  }
+  // в файле только кривые другого вида — переключить лист на них
+  let switched = false;
+  if (isProfile() ? !prof.length : !pdd.length) {
+    draft.mode = isProfile() ? 'pdd' : 'profile';
+    switched = true;
+  }
+  // РИП и поле из имени файла («РИП 90, 2x2.txt») — только если их нет в файле; поле — только у файла с одной кривой
+  const manual = {};
+  const raw = {};
+  const fromName = {};
+  const nc = pasted ? { ssdCm: null, fieldCm: null } : conditionsFromName(name);
+  const used = [...pdd, ...prof];
+  const n1 = (v) => fmt(v, v % 1 ? 1 : 0);
+  for (const x of used) {
+    const m = x.curve.meta ?? {};
+    const r = {};
+    if (nc.ssdCm != null && !Number.isFinite(m.ssdCm)) r.ssd = n1(nc.ssdCm);
+    if (nc.fieldCm && !Number.isFinite(m.fieldCm?.[0]) && used.length === 1) {
+      r.fx = n1(nc.fieldCm[0]);
+      r.fy = n1(nc.fieldCm[1]);
+    }
+    if (Object.keys(r).length) {
+      raw[x.index] = r;
+      manual[x.index] = manualOf(r);
+      fromName[x.index] = true;
+    }
+  }
+  loaded = { name, parsed, manual, raw, fromName, pasted, src, list: [], index: 0, date: '' };
+  loaded.list = listFor(withManualConditions(parsed, manual));
+  // по умолчанию — первая кривая вида пучка
+  const list = loaded.list;
+  const first = Math.max(0, list.findIndex((x) => !x.other));
+  loaded.index = first;
+  loaded.date = fileDateIso(list[first].curve.meta?.date);
+  setSelKey(list[first].key);
+  measDate = '';
+  replacing = false;
+  draft.quantity = '';
+  persist();
+  render();
+  if (pasted) {
+    status(L(`Таблица принята: точек — ${list[first].curve.points.length}. Проверьте условия кривой (РИП, поле).`, `The table has been accepted: ${list[first].curve.points.length} points. Check the curve conditions (SSD, field).`));
+    return;
+  }
+  status(switched
+    ? isProfile()
+      ? L(`Файл «${name}» загружен: в нём только профили — лист переключён на «Профили».`, `The file “${name}” has been loaded: it has only profiles, so the sheet has switched to “Profiles”.`)
+      : L(`Файл «${name}» загружен: в нём только PDD — лист переключён на «PDD».`, `The file “${name}” has been loaded: it has only PDD curves, so the sheet has switched to “PDD”.`)
+    : L(`Файл «${name}» загружен.`, `The file “${name}” has been loaded.`));
+}
+
+/** «Принять таблицу»: кривая из вставленных двух столбцов. */
+function acceptTable() {
+  const prof = isProfile();
+  const text = normalizeTable(draft.tableText);
+  if (!text.trim()) return status(prof ? L('Вставьте таблицу «положение; значение».', 'Paste a “position; value” table.') : L('Вставьте таблицу «глубина; значение».', 'Paste a “depth; value” table.'));
+  const depthCm = parseNumber(draft.tableDepth);
+  if (prof && !(Number.isFinite(depthCm) && depthCm >= 0)) return status(L('Укажите глубину профиля, см.', 'Enter the profile depth, cm.'));
+  const src = String(draft.tableSrc ?? '').trim();
+  const parsed = parseDelimited(text, {
+    unit: draft.tableUnit === 'cm' ? 'cm' : 'mm',
+    kind: prof ? (draft.tableAxis === 'y' ? 'y' : 'x') : 'pdd',
+    depthMm: prof ? depthCm * 10 : NaN,
+    meta: { modality: kind, format: 'table' },
+    source: 'table',
+  });
+  if (parsed.error) return status(parsed.error);
+  useParsed(parsed, src ? L(`таблица (${src})`, `table (${src})`) : L('таблица', 'table'), { pasted: true, src });
 }
 
 function inputNow() {
@@ -1071,7 +1206,7 @@ export function initDepth() {
       replacing = false;
       // загруженный файл остаётся: список — кривые нового вида
       if (loaded) {
-        loaded.list = listFor(loaded.parsed);
+        loaded.list = listFor(withManualConditions(loaded.parsed, loaded.manual));
         loaded.index = Math.max(0, loaded.list.findIndex((x) => !x.other));
         loaded.date = fileDateIso(loaded.list[loaded.index]?.curve.meta?.date);
         if (loaded.list.length) setSelKey(loaded.list[loaded.index].key);
@@ -1099,6 +1234,29 @@ export function initDepth() {
       draft.quantity = '';
       persist();
       render();
+    } else if (t.dataset?.cond && loaded) {
+      // условие кривой вручную — новый ключ базы; фокус — на поле, куда перешёл пользователь
+      // (все поля условий сразу: пока шла перерисовка, могли набрать и в соседнем поле)
+      setTimeout(() => {
+        const item = loaded?.list[loaded.index];
+        if (!item) return;
+        const raw = { ...(loaded.raw[item.index] ?? {}) };
+        for (const el of root.querySelectorAll('[data-cond]')) raw[el.dataset.cond] = el.value.trim();
+        loaded.raw[item.index] = raw;
+        loaded.manual[item.index] = manualOf(raw);
+        rebuildList();
+        if (loaded.list.length) setSelKey(loaded.list[loaded.index].key);
+        replacing = false;
+        persist();
+        // фокус и выделение — как были (после Tab текст следующего поля выделен: набор его заменяет)
+        const act = document.activeElement;
+        const id = act?.id;
+        const sel = act && typeof act.selectionStart === 'number' ? [act.selectionStart, act.selectionEnd] : null;
+        render();
+        const el = id ? document.getElementById(id) : null;
+        el?.focus();
+        if (el && sel && typeof el.setSelectionRange === 'function') el.setSelectionRange(...sel);
+      }, 0);
     } else if (t.id === 'sc_quantity') {
       draft.quantity = t.value;
       persist();
@@ -1120,6 +1278,7 @@ export function initDepth() {
     if (!t) return;
     const a = t.dataset.dd;
     if (a === 'file') $('#sc_file')?.click();
+    else if (a === 'paste') acceptTable();
     else if (a === 'base') makeBase();
     else if (a === 'record') record();
     else if (a === 'base-all') makeBaseAll();

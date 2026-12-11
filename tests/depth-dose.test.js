@@ -4,10 +4,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { newJournal, normalizeJournal } from '../src/core/journal.js';
-import { parseMeasurement } from '../src/core/bd-import.js';
+import { parseMeasurement, parseDelimited } from '../src/core/bd-import.js';
 import {
   analyzeDepthCurve, curveConditions, pddCurves, setDepthBase, recordDepthCheck, depthSeries, depthBaseOf, depthBasesOf, depthBaseHistory,
   removeDepthCheck, sameConditions, fileDateIso, depthMessages, packCurve, unpackCurve, depthKeys, pddKey, parsePddKey, pddKeyText,
+  conditionsFromName, withManualConditions,
 } from '../src/core/depth-dose.js';
 
 const close = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps, `${a} ≠ ${b} (±${eps})`);
@@ -220,4 +221,27 @@ test('файл MCC: кривые PDD вида пучка, дата измере�
   const a = analyzeDepthCurve(list[0].curve, 'photon');
   assert.ok(Number.isFinite(a.params.tpr2010));
   for (const [s, iso] of [['2026-11-03', '2026-11-03'], ['03.11.2026', '2026-11-03'], ['Nov 3, 2026', '2026-11-03'], ['25/11/2026', '2026-11-25'], ['09-18-2019 11:06:46', '2019-09-18'], ['12/25/2025 08:58', '2025-12-25'], ['03/11/2026', ''], ['', '']]) assert.equal(fileDateIso(s), iso, s);
+});
+
+test('условия кривой вручную (0.88.1): РИП и поле из имени файла, ручной ввод меняет ключ базы', () => {
+  assert.deepEqual(conditionsFromName('РИП 90, 2x2.txt'), { ssdCm: 90, fieldCm: [2, 2] });
+  assert.deepEqual(conditionsFromName('SSD100_10х20.csv'), { ssdCm: 100, fieldCm: [10, 20] });
+  assert.deepEqual(conditionsFromName('pdd 6MV 3,5×4.txt'), { ssdCm: null, fieldCm: [3.5, 4] });
+  assert.deepEqual(conditionsFromName('pdd-2026-12-11.txt'), { ssdCm: null, fieldCm: null });
+  // два столбца без условий: ключ «не указано», после ввода — свой ключ и база тех же условий
+  const text = Array.from({ length: 31 }, (_, i) => `${i * 10}\t${((1 - Math.exp(-0.05 * i * 10)) * Math.exp(-0.005 * i * 10)).toFixed(4)}`).join('\n');
+  const parsed = parseDelimited(text, { unit: 'mm', kind: 'pdd', meta: { modality: 'photon', format: 'table' } });
+  assert.equal(pddCurves(parsed, 'photon')[0].key, 'pdd@?@?');
+  const m = withManualConditions(parsed, { 0: { ssdCm: 90, fieldCm: [2, NaN], applicator: '', wedge: NaN } });
+  assert.equal(parsed.curves[0].meta.ssdCm, undefined, 'исходный разбор не меняется');
+  assert.equal(pddCurves(m, 'photon')[0].key, 'pdd@90@2x2');
+  assert.deepEqual(curveConditions(m.curves[0]).fieldCm, [2, 2]);
+  // у электронов — аппликатор как в файлах сканера («10X10»), клин у фотонов
+  const e = withManualConditions(parsed, { 0: { ssdCm: 100, fieldCm: [10, 10], applicator: '10х10', wedge: NaN } });
+  assert.equal(pddCurves(e, 'photon')[0].key, 'pdd@100@10x10@a10X10');
+  const w = withManualConditions(parsed, { 0: { ssdCm: 100, fieldCm: [10, 10], applicator: '', wedge: 60 } });
+  assert.equal(pddCurves(w, 'photon')[0].key, 'pdd@100@10x10@w60');
+  // кривая из таблицы считается так же, как из файла
+  const a = analyzeDepthCurve(m.curves[0], 'photon');
+  assert.ok(!a.error && Number.isFinite(a.params.pdd10));
 });

@@ -2014,6 +2014,13 @@ table.kv-prot-sign tr.sig-cap td { padding: 1px 0 0; font-size: 10.5px; color: v
 .depth .sc-side .plates-dose { margin-bottom: 6px; }
 .depth .sc-diff-h { margin: 14px 0 0; font: 500 13px var(--font-display); color: var(--muted); }
 .depth .sc-batch { margin-top: 8px; }
+.depth .sc-paste { margin: 6px 0 10px; }
+.depth .sc-paste summary { cursor: pointer; font-size: 13.5px; color: var(--muted); }
+.depth .sc-paste textarea { width: 100%; font: 13px var(--font-mono); }
+.depth .sc-cond { margin: 10px 0; padding: 8px 12px 4px; border: 1px solid var(--rule); border-radius: 8px; }
+.depth .sc-cond-h { margin: 0 0 6px; font-weight: 600; font-size: 14px; }
+.depth .sc-cond .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.depth .sc-cond input::placeholder { color: var(--warn); }
 .depth .sc-mode .segmented { display: flex; width: 100%; }
 .depth .sc-mode .segmented label { flex: 1 1 0; }
 .depth .sc-mode .segmented span { text-align: center; padding: 9px 12px; }
@@ -2051,3 +2058,6 @@ table.kv-prot-sign tr.sig-cap td { padding: 1px 0 0; font-size: 10.5px; color: v
 .ofs .of-paste summary, .ofs .of-cur summary { cursor: pointer; font-size: 13.5px; color: var(--muted); }
 .ofs .of-paste textarea { width: 100%; font: 13px var(--font-mono); }
 .ofs .of-base-rows { max-width: 420px; }
+@media (max-width: 700px) {
+  .depth .sc-cond .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

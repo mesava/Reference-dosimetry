@@ -70,6 +70,55 @@ export function depthDeviation(kind, params, base) {
   return Number.isFinite(a) && Number.isFinite(b) && b !== 0 ? (a / b - 1) * 100 : NaN;
 }
 
+const numIn = (s) => {
+  const v = Number(String(s ?? '').trim().replace(',', '.'));
+  return String(s ?? '').trim() !== '' && Number.isFinite(v) ? v : null;
+};
+
+/**
+ * РИП и размер поля из имени файла, если их нет внутри файла (с 0.88.1): «РИП 90, 2x2.txt», «SSD100_10x10.csv».
+ * Возвращает { ssdCm, fieldCm } (null — не найдено); значения вне разумных пределов не берутся.
+ */
+export function conditionsFromName(name) {
+  const s = String(name ?? '').replace(/\.[A-Za-z0-9]{1,6}$/, '');
+  const sm = s.match(/(?:РИП|SSD|ИП)\s*[=:_-]?\s*(\d+(?:[.,]\d+)?)/iu);
+  const ssd = sm ? numIn(sm[1]) : null;
+  const fm = s.match(/(\d+(?:[.,]\d+)?)\s*[xXхХ×*]\s*(\d+(?:[.,]\d+)?)/u);
+  const f = fm ? [numIn(fm[1]), numIn(fm[2])] : null;
+  return {
+    ssdCm: ssd != null && ssd >= 50 && ssd <= 200 ? ssd : null,
+    fieldCm: f && f.every((v) => v != null && v > 0 && v <= 60) ? f : null,
+  };
+}
+
+/**
+ * Условия кривых, введённые вручную (с 0.88.1): manual — { [индекс кривой в parsed.curves]: { ssdCm, fieldCm: [X, Y],
+ * applicator, wedge } }; null или '' — как в файле. Возвращает parsed с новыми meta (исходный не меняется);
+ * ключ базы (pddKey, profileKey) считается уже по ним.
+ */
+export function withManualConditions(parsed, manual = {}) {
+  if (!parsed?.curves) return parsed;
+  return {
+    ...parsed,
+    curves: parsed.curves.map((c, i) => {
+      const m = manual?.[i];
+      if (!m) return c;
+      const meta = { ...(c.meta ?? {}) };
+      const fx = m.fieldCm?.[0];
+      const fy = m.fieldCm?.[1];
+      if (Number.isFinite(m.ssdCm)) meta.ssdCm = m.ssdCm;
+      if (Number.isFinite(fx) || Number.isFinite(fy)) {
+        const x = Number.isFinite(fx) ? fx : Number.isFinite(meta.fieldCm?.[0]) ? meta.fieldCm[0] : fy;
+        const y = Number.isFinite(fy) ? fy : Number.isFinite(meta.fieldCm?.[1]) ? meta.fieldCm[1] : x;
+        meta.fieldCm = [x, y];
+      }
+      if (m.applicator != null && String(m.applicator).trim() !== '') meta.applicator = String(m.applicator).replace(/\s+/g, '').replace(/[xXхХ×*]/g, 'X').toUpperCase();
+      if (Number.isFinite(m.wedge)) meta.wedge = m.wedge;
+      return { ...c, meta, manual: true };
+    }),
+  };
+}
+
 /** Кривые PDD из разобранного файла (core/bd-import.js, parseMeasurement), подходящие виду пучка. */
 export function pddCurves(parsed, kind) {
   const all = (parsed?.curves ?? []).filter((c) => c.kind === 'pdd' && c.points?.length >= 5);

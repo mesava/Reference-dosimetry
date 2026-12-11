@@ -247,3 +247,75 @@ test('профили: переключатель, база на ось, глуб
   assert.match(await root.innerText(), /Базовой кривой у пучка ещё нет/);
   assert.deepEqual(errors, []);
 });
+
+test('условия вручную и кривая таблицей (0.88.1): РИП и поле из имени файла, ввод таблицей из СП, профиль таблицей', async () => {
+  const { page, errors } = await openPage(browser);
+  await page.addInitScript((j) => {
+    if (!sessionStorage.getItem('seeded')) {
+      localStorage.setItem('reference-dosimetry.journal.v1', JSON.stringify({ journal: j, base: j, fileName: 'журнал.json', dirty: false, savedAt: '', known: 0 }));
+      sessionStorage.setItem('seeded', '1');
+    }
+  }, JOURNAL);
+  await page.goto(`${server.url}/index.html#photons/depth`);
+  await page.waitForSelector('#sc_beam');
+  const root = page.locator('#depth-root');
+  const pdd = (b) => Array.from({ length: 151 }, (_, i) => `${(i * 2).toFixed(1)}\t${(100 * (1 - Math.exp(-i)) * Math.exp(-b * i * 2)).toFixed(3)}`).join('\n');
+
+  // два столбца без условий: РИП и поле — из имени файла, их можно поправить
+  await page.setInputFiles('#sc_file', { name: 'РИП 90, 2x2.txt', mimeType: 'text/plain', buffer: Buffer.from(pdd(0.005)) });
+  await page.waitForSelector('#sc_c_ssd');
+  assert.equal(await page.inputValue('#sc_c_ssd'), '90');
+  assert.equal(await page.inputValue('#sc_c_fx'), '2');
+  assert.equal(await page.inputValue('#sc_c_fy'), '2');
+  assert.match(await root.innerText(), /кривых PDD — 1 \(РИП 90 см, поле 2×2 см\)[\s\S]*взяты из его имени «РИП 90, 2x2\.txt» — проверьте/);
+  await page.fill('#sc_c_fx', '3');
+  await page.fill('#sc_c_fy', '3');
+  await page.press('#sc_c_fy', 'Tab');
+  await page.waitForFunction(() => /поле 3×3 см/.test(document.querySelector('#depth-root').innerText));
+  await page.click('button[data-dd="base"]');
+  await page.waitForSelector('.sc-bases');
+  assert.match(await page.locator('.sc-bases').innerText(), /РИП 90 см, поле 3×3 см/);
+
+  // файл без условий и без подсказки в имени — предупреждение, ввод вручную
+  await page.setInputFiles('#sc_file', { name: 'pdd.txt', mimeType: 'text/plain', buffer: Buffer.from(pdd(0.005)) });
+  await page.waitForSelector('#sc_c_ssd');
+  assert.equal(await page.inputValue('#sc_c_ssd'), '');
+  assert.match(await root.innerText(), /В файле не записаны РИП и размер поля — введите их/);
+  await page.click('button[data-dd="clear"]');
+
+  // таблица из СП: «глубина; значение» в см с запятой, условия — вручную
+  await page.click('.sc-paste summary');
+  const cm = Array.from({ length: 31 }, (_, i) => `${i};${(100 * (1 - Math.exp(-5 * i)) * Math.exp(-0.05 * i)).toFixed(2).replace('.', ',')}`).join('\n');
+  await page.fill('#sc_table', cm);
+  await page.selectOption('#sc_tunit', 'cm');
+  await page.fill('#sc_tsrc', 'Eclipse');
+  await page.click('button[data-dd="paste"]');
+  await page.waitForSelector('#sc_c_ssd');
+  assert.match(await page.locator('#depth-status').innerText(), /Таблица принята: точек — 31/);
+  assert.match(await root.innerText(), /Таблица \(Eclipse\): кривых PDD — 1[\s\S]*Укажите РИП и размер поля/);
+  await page.fill('#sc_c_ssd', '100');
+  await page.fill('#sc_c_fx', '10');
+  await page.press('#sc_c_fx', 'Tab');
+  await page.waitForFunction(() => /кривых PDD — 1 \(РИП 100 см, поле 10×10 см\)/.test(document.querySelector('#depth-root').innerText));
+  assert.match(await page.locator('#sc-result').innerText(), /PDD\(10\)[\s\S]*64,\d\d %/);
+  await page.click('button[data-dd="base"]');
+  await page.waitForFunction(() => document.querySelectorAll('.sc-bases tbody tr').length === 2);
+  assert.match(await page.locator('.sc-bases').innerText(), /РИП 100 см, поле 10×10 см/);
+
+  // профиль таблицей: ось и глубина — в форме, поле — в условиях
+  await page.click('input[name="sc_mode"][value="profile"]');
+  await page.waitForSelector('#sc_taxis');
+  if (!(await page.locator('.sc-paste[open]').count())) await page.click('.sc-paste summary');
+  const prof = Array.from({ length: 121 }, (_, i) => { const x = i - 60; return `${x}\t${(100 / ((1 + Math.exp((x - 50) / 2.5)) * (1 + Math.exp((-x - 50) / 2.5)))).toFixed(3)}`; }).join('\n');
+  await page.fill('#sc_table', prof);
+  await page.selectOption('#sc_tunit', 'mm');
+  await page.selectOption('#sc_taxis', 'y');
+  await page.fill('#sc_tdepth', '10');
+  await page.click('button[data-dd="paste"]');
+  await page.waitForSelector('#sc_c_fx');
+  await page.fill('#sc_c_fx', '10');
+  await page.press('#sc_c_fx', 'Tab');
+  await page.waitForFunction(() => /профилей — 1 \(вдоль \(Y\), глубина 10 см, поле 10×10 см\)/.test(document.querySelector('#depth-root').innerText));
+  assert.match(await page.locator('#sc-result').innerText(), /Размер поля\s+10,00 см/);
+  assert.deepEqual(errors, []);
+});
