@@ -92,15 +92,16 @@ const isElectron = () => kind === 'electron';
 const isProfile = () => draft.mode === 'profile';
 const mmAbs = (v, d = 1) => (Number.isFinite(v) ? `${fmt(v, d)} ${L('мм', 'mm')}` : '—');
 const dpct = (v, d = 2) => (Number.isFinite(v) ? `${fmtSigned(Math.round(v * 10 ** d) / 10 ** d + 0, d)} %` : '—');
-/** Ось, глубина и поле профиля одной строкой: «поперёк (X), глубина 10 см, поле 10×10 см». */
+/** Ось, глубина, поле и РИП профиля одной строкой: «поперёк (X), глубина 10 см, поле 10×10 см, РИП 100 см». */
 const keyText = (key) => {
-  const { axis, depthMm, fieldCm, wedge, nth } = parseProfileKey(key);
+  const { axis, depthMm, fieldCm, wedge, ssdCm, nth } = parseProfileKey(key);
   const n = (v) => fmt(v, v % 1 ? 1 : 0);
   return [
     profileAxisText(axis),
     `${L('глубина', 'depth')} ${Number.isFinite(depthMm) ? `${n(depthMm / 10)} ${L('см', 'cm')}` : '?'}`,
     fieldCm ? `${L('поле', 'field')} ${n(fieldCm[0])}×${n(fieldCm[1])} ${L('см', 'cm')}` : L('поле не указано', 'field not given'),
     wedge ? `${L('клин', 'wedge')} ${wedge}°` : '',
+    ssdCm != null ? `${L('РИП', 'SSD')} ${n(ssdCm)} ${L('см', 'cm')}` : '',
     nth > 1 ? L(`${nth}-й такой в файле`, `no. ${nth} of these in the file`) : '',
   ].filter(Boolean).join(', ');
 };
@@ -143,7 +144,7 @@ function normalizeTable(text) {
   }).join('\n');
 }
 
-/** Ключ кривой одной строкой: у профиля — ось, глубина, поле; у PDD — РИП, поле, аппликатор, клин. */
+/** Ключ кривой одной строкой: у профиля — ось, глубина, поле, клин, РИП; у PDD — РИП, поле, аппликатор, клин. */
 const kText = (key) => (isProfile() ? keyText(key) : pddKeyText(key));
 /** База пучка по ключу кривой — для вида листа. */
 const baseFor = (j, beamId, key) => (isProfile() ? profileBaseOf(j, beamId, key) : depthBaseOf(j, beamId, key));
@@ -296,7 +297,7 @@ function profileBaseCardHtml(j, c) {
         return `<tr${on ? ' class="sc-shown"' : ''}><td class="sc-show"><input type="checkbox" data-sc-show="${esc(b.key)}" aria-label="${esc(L(`Показать на графике: ${keyText(b.key)}`, `Show on the chart: ${keyText(b.key)}`))}"${on ? ' checked' : ''}></td><td><b class="sc-key">${esc(keyText(b.key))}</b><span class="sc-meta">${esc(meta)}</span><button type="button" class="link-btn danger sc-base-del" data-dd-base-del="${esc(b.key)}">${esc(L('Удалить базу', 'Delete the baseline'))}</button></td><td class="v">${esc(num(p.fieldWidthMm / 10, 2))}</td><td class="v">${esc(`${num(p.penumbraLeftMm, 1)} / ${num(p.penumbraRightMm, 1)}`)}</td><td class="v">${esc(col1(p))}</td><td class="v">${esc(col2(p))}</td>${fffCols(p)}</tr>`;
       })
       .join('')}</tbody></table></div>
-    <p class="sub-hint sc-base-hint">${esc(L('База своя для каждой оси, глубины, размера поля и клина: профили 10×10 и 30×30 — разные базы, новая база одного поля не заменяет базу другого. ', 'Each axis, depth, field size and wedge has its own baseline: 10×10 and 30×30 profiles are separate baselines, and a new baseline for one field does not replace another field’s one. '))}${bases.some((b) => b.recalculated) ? esc(L('У баз БВФ, поставленных до версии 0.86.5, неплоскостность, симметрия, наклон и пик пересчитаны по сохранённой кривой базы — по нынешним определениям (Fogliata 2012, 2016). ', 'For FFF baselines set before version 0.86.5, unflatness, symmetry, slope and peak are recalculated from the stored baseline curve with the current definitions (Fogliata 2012, 2016). ')) : ''}${esc(L('Галочки «График» — какие базовые профили показать справа, пока файл не загружен (сначала — поперёк и вдоль на глубине и поле, выбранных в разделе 4). ', 'The “Chart” ticks choose which baseline profiles are drawn on the right while no file is loaded (by default, crossline and inline at the depth and field chosen in section 4). '))}${esc(L('Заменить базовый профиль: загрузите файл, выберите в нём этот профиль — под сравнением будет кнопка «Заменить базовый этим профилем…» (с причиной; прежняя база останется в истории параметрами). «Удалить базу» — если база поставлена по ошибке: она убирается без следа в истории, записанные измерения остаются в журнале.', 'To replace a baseline profile, load a file and pick that profile in it: below the comparison there is “Replace the baseline with this profile…” (with a reason; the old baseline stays in the history as parameters). “Delete the baseline” is for a baseline set by mistake: it is removed without a history entry, recorded measurements stay in the journal.'))}</p>
+    <p class="sub-hint sc-base-hint">${esc(L('База своя для каждой оси, глубины, размера поля, клина и РИП: профили 10×10 и 30×30 или РИП 90 и 100 — разные базы, новая база одних условий не заменяет базу других. ', 'Each axis, depth, field size, wedge and SSD has its own baseline: 10×10 and 30×30 profiles, or SSD 90 and 100, are separate baselines, and a new baseline for one set of conditions does not replace another. '))}${bases.some((b) => b.recalculated) ? esc(L('У баз БВФ, поставленных до версии 0.86.5, неплоскостность, симметрия, наклон и пик пересчитаны по сохранённой кривой базы — по нынешним определениям (Fogliata 2012, 2016). ', 'For FFF baselines set before version 0.86.5, unflatness, symmetry, slope and peak are recalculated from the stored baseline curve with the current definitions (Fogliata 2012, 2016). ')) : ''}${esc(L('Галочки «График» — какие базовые профили показать справа, пока файл не загружен (сначала — поперёк и вдоль на глубине и поле, выбранных в разделе 4). ', 'The “Chart” ticks choose which baseline profiles are drawn on the right while no file is loaded (by default, crossline and inline at the depth and field chosen in section 4). '))}${esc(L('Заменить базовый профиль: загрузите файл, выберите в нём этот профиль — под сравнением будет кнопка «Заменить базовый этим профилем…» (с причиной; прежняя база останется в истории параметрами). «Удалить базу» — если база поставлена по ошибке: она убирается без следа в истории, записанные измерения остаются в журнале.', 'To replace a baseline profile, load a file and pick that profile in it: below the comparison there is “Replace the baseline with this profile…” (with a reason; the old baseline stays in the history as parameters). “Delete the baseline” is for a baseline set by mistake: it is removed without a history entry, recorded measurements stay in the journal.'))}</p>
     ${histHtml}</section>`;
 }
 
@@ -446,18 +447,18 @@ function actionsHtml(base) {
   if (!base) {
     return `<div class="actions"><button type="button" class="primary" data-dd="base">${esc(prof ? L('Сделать базовым', 'Make it the baseline') : L('Сделать базовой', 'Make it the baseline'))}</button></div>
       <p class="start-note">${esc(prof
-        ? L('Базовый профиль хранится в журнале целиком (нормированным на значение на оси); с ним сравниваются следующие измерения этой оси, глубины и поля.', 'The baseline profile is kept in the journal in full (normalized to the axis value); later measurements of this axis, depth and field are compared with it.')
+        ? L('Базовый профиль хранится в журнале целиком (нормированным на значение на оси); с ним сравниваются следующие измерения этой оси, глубины, поля, клина и РИП.', 'The baseline profile is kept in the journal in full (normalized to the axis value); later measurements of this axis, depth, field, wedge and SSD are compared with it.')
         : L('Базовая кривая хранится в журнале целиком (нормированной на максимум); с ней сравниваются следующие измерения тех же РИП, поля, аппликатора и клина.', 'The baseline curve is kept in the journal in full (normalized to the maximum); later measurements at the same SSD, field, applicator and wedge are compared with it.'))}</p>`;
   }
   if (replacing) {
     return `<div class="sc-replace"><p>${esc(prof
-      ? L('Этот профиль станет базовым для своей оси, глубины и поля; прежний останется в истории пучка параметрами, без кривой. Измерения, уже записанные с прежней базой, не пересчитываются.', 'This profile becomes the baseline for its axis, depth and field; the previous one stays in the beam history as parameters, without the curve. Measurements already recorded against the previous baseline are not recalculated.')
+      ? L('Этот профиль станет базовым для своих оси, глубины, поля, клина и РИП; прежний останется в истории пучка параметрами, без кривой. Измерения, уже записанные с прежней базой, не пересчитываются.', 'This profile becomes the baseline for its axis, depth, field, wedge and SSD; the previous one stays in the beam history as parameters, without the curve. Measurements already recorded against the previous baseline are not recalculated.')
       : L('Эта кривая станет базовой для своих РИП, поля, аппликатора и клина; прежняя база останется в истории пучка параметрами, без кривой. Измерения, уже записанные с прежней базой, не пересчитываются.', 'This curve becomes the baseline for its SSD, field, applicator and wedge; the previous baseline stays in the beam history as parameters, without the curve. Measurements already recorded against the previous baseline are not recalculated.'))}</p>
       <div class="actions">${reasonSel(draft.reason)}<button type="button" class="primary" data-dd="base">${esc(prof ? L('Заменить базовый', 'Replace the baseline') : L('Заменить базовую', 'Replace the baseline'))}</button><button type="button" data-dd="cancel">${esc(L('Отмена', 'Cancel'))}</button></div></div>`;
   }
   return `<div class="actions"><button type="button" class="primary" data-dd="record">${esc(L('Записать в журнал', 'Record to journal'))}</button><button type="button" data-dd="replace">${esc(prof ? L('Заменить базовый этим профилем…', 'Replace the baseline with this profile…') : L('Заменить базовую этой кривой…', 'Replace the baseline with this curve…'))}</button></div>
     <p class="start-note">${esc(prof
-      ? L('В журнал записываются параметры и сравнение с базой, профиль не хранится. Та же дата того же пучка, оси, глубины и поля заменяется.', 'The parameters and the comparison with the baseline are recorded; the profile is not kept. The same date of the same beam, axis, depth and field is replaced.')
+      ? L('В журнал записываются параметры и сравнение с базой, профиль не хранится. Та же дата того же пучка и тех же условий (ось, глубина, поле, клин, РИП) заменяется.', 'The parameters and the comparison with the baseline are recorded; the profile is not kept. The same date of the same beam and conditions (axis, depth, field, wedge, SSD) is replaced.')
       : L('В журнал записываются параметры и сравнение с базой, кривая не хранится. Та же дата того же пучка и тех же условий (РИП, поле, аппликатор, клин) заменяется.', 'The parameters and the comparison with the baseline are recorded; the curve is not kept. The same date of the same beam and conditions (SSD, field, applicator, wedge) is replaced.'))}</p>`;
 }
 
@@ -471,7 +472,7 @@ function profileKeys(j, c) {
   const list = [...keys].sort((a, b) => {
     const pa = parseProfileKey(a);
     const pb = parseProfileKey(b);
-    return String(pa.axis).localeCompare(String(pb.axis)) || pa.depthMm - pb.depthMm;
+    return String(pa.axis).localeCompare(String(pb.axis)) || pa.depthMm - pb.depthMm || (pa.ssdCm ?? 0) - (pb.ssdCm ?? 0);
   });
   return { list, key: list.includes(draft.profKey) ? draft.profKey : list[0] ?? '' };
 }
@@ -499,10 +500,10 @@ function shownPddKeys(j, c) {
 /** Базовые профили на графике без файла: отмеченные галочками или, по умолчанию, все оси на глубине и поле выбранного профиля. */
 function shownProfileKeys(j, c) {
   const bases = Object.keys(profileBasesOf(j, c.beam.id));
-  const order = (a, b) => { const pa = parseProfileKey(a); const pb = parseProfileKey(b); return String(pa.axis).localeCompare(String(pb.axis)) || pa.depthMm - pb.depthMm || (pa.fieldCm?.[0] ?? 0) - (pb.fieldCm?.[0] ?? 0); };
+  const order = (a, b) => { const pa = parseProfileKey(a); const pb = parseProfileKey(b); return String(pa.axis).localeCompare(String(pb.axis)) || pa.depthMm - pb.depthMm || (pa.fieldCm?.[0] ?? 0) - (pb.fieldCm?.[0] ?? 0) || (pa.ssdCm ?? 0) - (pb.ssdCm ?? 0); };
   if (Array.isArray(draft.showKeys)) return draft.showKeys.filter((k) => bases.includes(k)).sort(order);
   const key = profileKeys(j, c).key;
-  const group = (k) => { const p = parseProfileKey(k); return `${p.depthMm}@${(p.fieldCm ?? []).join('x')}@${p.wedge || 0}`; };
+  const group = (k) => { const p = parseProfileKey(k); return `${p.depthMm}@${(p.fieldCm ?? []).join('x')}@${p.wedge || 0}@${p.ssdCm ?? ''}`; };
   const ref = bases.includes(key) ? key : bases.slice().sort(order)[0];
   return ref ? bases.filter((k) => group(k) === group(ref)).sort(order) : [];
 }
@@ -722,7 +723,7 @@ function drawBases(j, c) {
   const series = list.map((x) => ({ cls: x.cls, line: true, points: pts(x.base) })).filter((x) => x.points.length);
   // общая глубина и поле — в подзаголовок, в легенде тогда только ось
   const parsed = list.map((x) => parseProfileKey(x.key));
-  const same = parsed.every((p) => p.depthMm === parsed[0].depthMm && String(p.fieldCm) === String(parsed[0].fieldCm) && (p.wedge || 0) === (parsed[0].wedge || 0));
+  const same = parsed.every((p) => p.depthMm === parsed[0].depthMm && String(p.fieldCm) === String(parsed[0].fieldCm) && (p.wedge || 0) === (parsed[0].wedge || 0) && p.ssdCm === parsed[0].ssdCm);
   const axisOnly = (k) => { const t = keyText(k); const i = t.indexOf(','); return i > 0 ? t.slice(0, i) : t; };
   const rest = (k) => { const t = keyText(k); const i = t.indexOf(','); return i > 0 ? t.slice(i + 2) : ''; };
   $('#sc-side-sub').textContent = same ? `${L('Базовые профили', 'Baseline profiles')}: ${rest(list[0].key)}` : L('Базовые профили', 'Baseline profiles');

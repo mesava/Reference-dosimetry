@@ -203,7 +203,7 @@ test('профили: переключатель, база на ось, глуб
   await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem('reference-dosimetry.journal.v1')).journal.machines[0].beams[0].scanBase.profiles).length === 3);
   assert.equal(await root.locator('.sc-bases tbody tr').count(), 3);
   // удаление базы — вторым нажатием, без записи в историю
-  const del = root.locator('button[data-dd-base-del]:not([data-dd-base-del="x@100@10x10"])').first();
+  const del = root.locator('button[data-dd-base-del]:not([data-dd-base-del="x@100@10x10@s100"])').first();
   await del.click();
   assert.match(await del.innerText(), /Точно удалить базу\?/);
   await del.click();
@@ -232,9 +232,9 @@ test('профили: переключатель, база на ось, глуб
   await page.waitForFunction(() => JSON.parse(localStorage.getItem('reference-dosimetry.journal.v1')).journal.scanChecks.length === 1);
   const j = await page.evaluate(() => JSON.parse(localStorage.getItem('reference-dosimetry.journal.v1')).journal);
   assert.equal(j.scanChecks[0].kind, 'profile');
-  assert.equal(j.scanChecks[0].key, 'x@100@10x10');
+  assert.equal(j.scanChecks[0].key, 'x@100@10x10@s100');
   assert.equal(j.scanChecks[0].curve, undefined);
-  assert.equal(await root.locator('#sc_key').inputValue(), 'x@100@10x10');
+  assert.equal(await root.locator('#sc_key').inputValue(), 'x@100@10x10@s100');
   assert.equal(await root.locator('#sc-trend svg').count(), 1);
   assert.equal(await root.locator('tr.st-out').count(), 0);
   assert.equal(await root.locator('details.sc-outhelp[open]').count(), 0, 'последнее измерение в допуске — подсказка свёрнута');

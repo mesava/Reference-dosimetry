@@ -26,7 +26,7 @@ import { normalizeKvMachine, findKvOnlyChamber } from './kv-machine.js';
 import { kvChamberLabel } from './kv-tables.js';
 import { CERT_META_KEYS, certMetaOf, certOn, certStamp, normalizeCertEntry } from './chamber-certs.js';
 import { normalizeBrachyMachine, normalizeBrachyCert, hasBrachy, isWellModel, wellChamberLabel, brachyCertMissing } from './brachy-journal.js';
-import { pddKey } from './scan-keys.js';
+import { pddKey, profileKeyWithSsd } from './scan-keys.js';
 
 /** version — наибольший формат файла, который понимает эта версия калькулятора (2 — с аппаратами ⁶⁰Co, 3 — с рентгенотерапевтическими). */
 export const JOURNAL_TAG = { app: 'reference-dosimetry', module: 'journal', version: 5 };
@@ -295,11 +295,13 @@ export function normalizeJournal(obj) {
     .map((x) => withId({ ...STAFF_DEFAULTS, ...x, name: String(x.name ?? '') }, 'st'));
   j.chambers = arr(obj.chambers).map((c) => withId({ ...CHAMBER_DEFAULTS, ...c, retired: String(c?.retired ?? ''), form: { ...(c?.form || {}) } }, 'ch'));
   j.electrometers = arr(obj.electrometers).map((e) => withId({ ...ELECTROMETER_DEFAULTS, ...e, retired: String(e?.retired ?? ''), form: { ...(e?.form || {}) } }, 'el'));
+  // ключи баз профилей до 0.88.2 (без РИП) → с РИП базы: { beamId: Map(старый → новый) } — для измерений ниже
+  const profMap = new Map();
   j.machines = arr(obj.machines).map((m) => {
     const machine = withId({ ...MACHINE_DEFAULTS, ...m }, 'm');
     if (machine.kind === 'kv') return normalizeKvMachine(machine);
     if (machine.kind === 'brachy') return normalizeBrachyMachine(machine);
-    machine.beams = arr(m?.beams).map((b) => migratePddBase(withId({ ...BEAM_DEFAULTS, ...b, form: { ...(b?.form || {}) } }, 'b')));
+    machine.beams = arr(m?.beams).map((b) => migrateProfileKeys(migratePddBase(withId({ ...BEAM_DEFAULTS, ...b, form: { ...(b?.form || {}) } }, 'b')), profMap));
     return withCalGeo(machine);
   });
   j.sessions = arr(obj.sessions)
@@ -323,6 +325,12 @@ export function normalizeJournal(obj) {
     .map((x) => withId({ ...x, params: { ...(x.params || {}) }, compare: { ...(x.compare || {}) }, conditions: { ...(x.conditions || {}) } }, 'dd'))
     // измерения PDD до 0.87.0 — без ключа: ключ по условиям измерения (core/scan-keys.js)
     .map((x) => (x.kind === 'pdd' && !x.key ? { ...x, key: pddKey(x.conditions) } : x))
+    // измерения профилей до 0.88.2 — под ключ своей базы с РИП (или с РИП самого измерения, если базы нет)
+    .map((x) => {
+      if (x.kind !== 'profile' || !x.key) return x;
+      const key = profMap.get(x.beamId)?.get(x.key) ?? profileKeyWithSsd(x.key, x.conditions?.ssdCm);
+      return key === x.key ? x : { ...x, key };
+    })
     .sort((a, b) => String(a.date).localeCompare(String(b.date)));
   // измерения выходных факторов (core/output-factors.js, с 0.88.0): выходные факторы полей и отличие от базовой таблицы
   // пучка (beam.ofBase[ключ геометрии], прежние — beam.ofBaseHistory)
@@ -452,6 +460,41 @@ function migratePddBase(beam) {
     out.scanBase = { ...rest, pdds: { ...(rest.pdds || {}), ...(rest.pdds?.[key] ? {} : { [key]: { ...pdd, key } }) } };
   }
   if (needHist) out.scanBaseHistory = hist.map((h) => (h?.kind === 'pdd' && !h.key ? { ...h, key: pddKey(h.conditions) } : h));
+  return out;
+}
+
+/**
+ * Базы профилей до 0.88.2 — по оси, глубине, полю и клину, без РИП: ключ получает РИП базы (base.conditions.ssdCm),
+ * чтобы профили другого РИП ставились своей базой, а не заменяли эту. Прежние базы в истории — так же. Повторный перенос
+ * ничего не меняет; map — для переноса ключей измерений (journal.scanChecks).
+ */
+function migrateProfileKeys(beam, map) {
+  const profiles = beam.scanBase?.profiles;
+  const hist = Array.isArray(beam.scanBaseHistory) ? beam.scanBaseHistory : null;
+  const moved = new Map();
+  let out = beam;
+  if (profiles && typeof profiles === 'object') {
+    const next = {};
+    let changed = false;
+    for (const [k, base] of Object.entries(profiles)) {
+      const nk = profileKeyWithSsd(k, base?.conditions?.ssdCm);
+      if (nk !== k) {
+        changed = true;
+        moved.set(k, nk);
+      }
+      next[nk in next ? k : nk] = nk === k || nk in next ? base : { ...base, key: nk };
+    }
+    if (changed) out = { ...out, scanBase: { ...out.scanBase, profiles: next } };
+  }
+  if (hist?.some((h) => h?.kind === 'profile' && h.key)) {
+    const h2 = hist.map((h) => {
+      if (h?.kind !== 'profile' || !h.key) return h;
+      const nk = moved.get(h.key) ?? profileKeyWithSsd(h.key, h.conditions?.ssdCm);
+      return nk === h.key ? h : { ...h, key: nk };
+    });
+    if (h2.some((h, i) => h !== hist[i])) out = { ...out, scanBaseHistory: h2 };
+  }
+  if (moved.size) map.set(beam.id, moved);
   return out;
 }
 

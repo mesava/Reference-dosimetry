@@ -26,6 +26,7 @@ import { beamOf, beamKind, uid } from './journal.js';
 import { profileParams, interp } from './bd-analysis.js';
 import { compareCurves } from './bd-compare.js';
 import { QUALITY_TOL_DEFAULT } from './journal-quality.js';
+import { profileKey, parseProfileKey } from './scan-keys.js';
 import { BASE_REASONS, sameConditions, packCurve, unpackCurve, cleanParams, readParams, checkInput } from './depth-dose.js';
 
 /** Допуски на постоянство профиля: OAF, % (относительно), и изменение неравномерности и симметрии, %. */
@@ -41,24 +42,9 @@ export const OAF_FRACTIONS = [-0.4, -0.2, 0.2, 0.4];
 /** Ось профиля: 'x' | 'y' | 'diag'. */
 export const profileAxisText = (axis) => (axis === 'x' ? L('поперёк (X)', 'crossline (X)') : axis === 'y' ? L('вдоль (Y)', 'inline (Y)') : L('диагональ', 'diagonal'));
 
-/**
- * Ключ базы: ось, глубина, мм (округлённая), размер поля, см (до 0,1; '?' — не записан в файле) и клин, если он есть:
- * 'x@100@10x10', 'y@100@10x10@w60'.
- */
-const r1 = (v) => String(Math.round(v * 10) / 10);
-export const profileKey = (axis, depthMm, fieldCm, wedge = 0) => {
-  const f = Number.isFinite(fieldCm?.[0]) ? `${r1(fieldCm[0])}x${r1(Number.isFinite(fieldCm[1]) ? fieldCm[1] : fieldCm[0])}` : '?';
-  const w = Number.isFinite(wedge) && wedge > 0 ? `@w${Math.round(wedge)}` : '';
-  return `${axis}@${Number.isFinite(depthMm) ? Math.round(depthMm) : '?'}@${f}${w}`;
-};
-export const parseProfileKey = (key) => {
-  const [k, nth = '1'] = String(key).split('#');
-  const [axis, d, f = '?', w = ''] = k.split('@');
-  const fs = f === '?' ? [] : f.split('x').map(Number);
-  const wedge = /^w\d+$/.test(w) ? Number(w.slice(1)) : 0;
-  return { axis, depthMm: Number(d), fieldCm: fs.length === 2 && fs.every(Number.isFinite) ? fs : null, wedge, nth: Number(nth) || 1 };
-};
-const keyOf = (c) => profileKey(c.kind, c.depthMm, c.meta?.fieldCm, Number(c.meta?.wedge));
+// Ключ базы профиля — core/scan-keys.js (ось, глубина, поле, клин и с 0.88.2 РИП).
+export { profileKey, parseProfileKey };
+const keyOf = (c) => profileKey(c.kind, c.depthMm, c.meta?.fieldCm, Number(c.meta?.wedge), c.meta?.ssdCm);
 
 /** Профили из разобранного файла (bd-import), подходящие для листа: поперёк, вдоль и диагонали, в воде. */
 export function profileCurves(parsed, kind) {
@@ -176,7 +162,7 @@ export function compareProfile(base, analyzed, conditions, { tolKey = QUALITY_TO
   return { oafDevs, oafMaxPct, diffs, tols, status, sameConditions: sameConditions(conditions, base.conditions), ddMaxPct: dd, gamma11Pct: gamma, baseSetAt: base.setAt, baseDate: base.date };
 }
 
-/** Поставить или заменить базовый профиль пучка для его оси, глубины и поля. */
+/** Поставить или заменить базовый профиль пучка для его оси, глубины, поля, клина и РИП. */
 export function setProfileBase(j, beamId, input, { today = '' } = {}) {
   const err = checkInput(j, beamId, input, today);
   if (err) return { error: err };
@@ -213,7 +199,7 @@ export function setProfileBase(j, beamId, input, { today = '' } = {}) {
   return { journal: { ...j, machines }, base, replaced: !!old };
 }
 
-/** Удалить базовый профиль пучка по ключу (ось, глубина, поле). В историю не уходит; измерения остаются. */
+/** Удалить базовый профиль пучка по ключу (ось, глубина, поле, клин, РИП). В историю не уходит; измерения остаются. */
 export function removeProfileBase(j, beamId, key) {
   const found = beamOf(j, beamId);
   if (!found?.beam.scanBase?.profiles?.[key]) return { error: L('У пучка нет такого базового профиля.', 'The beam has no such baseline profile.') };
@@ -232,14 +218,14 @@ export function removeProfileBase(j, beamId, key) {
   return { journal: { ...j, machines } };
 }
 
-/** Записать измерение профиля (параметры и сравнение; кривая не хранится). Тот же пучок, ключ (ось, глубина, поле) и дата — замена. */
+/** Записать измерение профиля (параметры и сравнение; кривая не хранится). Тот же пучок, ключ (ось, глубина, поле, клин, РИП) и дата — замена. */
 export function recordProfileCheck(j, beamId, input, { today = '', tolKey = QUALITY_TOL_DEFAULT } = {}) {
   const err = checkInput(j, beamId, input, today);
   if (err) return { error: err };
   const found = beamOf(j, beamId);
   const key = input.analyzed.key;
   const base = upgradeProfileBase(found.beam.scanBase?.profiles?.[key] ?? null);
-  if (!base) return { error: L('Для этой оси, глубины и поля у пучка ещё нет базового профиля: сначала сделайте профиль базовым.', 'The beam has no baseline profile for this axis, depth and field yet: make a profile the baseline first.') };
+  if (!base) return { error: L('Для этих оси, глубины, поля, клина и РИП у пучка ещё нет базового профиля: сначала сделайте профиль базовым.', 'The beam has no baseline profile for this axis, depth, field, wedge and SSD yet: make a profile the baseline first.') };
   const cmp = compareProfile(base, input.analyzed, input.conditions, { tolKey });
   const list = j.scanChecks ?? [];
   const old = list.find((x) => x.kind === 'profile' && x.beamId === beamId && x.key === key && x.date === input.date);
