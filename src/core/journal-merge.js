@@ -115,6 +115,8 @@ const PART = {
   sourceChecks: () => L('проверка контрольным источником', 'check-source check'),
   scanChecks: () => L('измерение PDD или профиля', 'PDD or profile measurement'),
   ofChecks: () => L('измерение выходных факторов', 'output factor measurement'),
+  services: () => L('запись о ремонте', 'service record'),
+  policy: () => L('методика отделения', 'department policy'),
 };
 
 /** Название элемента журнала для текста конфликта. */

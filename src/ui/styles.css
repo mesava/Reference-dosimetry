@@ -2065,3 +2065,31 @@ table.kv-prot-sign tr.sig-cap td { padding: 1px 0 0; font-size: 10.5px; color: v
 @media (max-width: 700px) {
   .depth .sc-cond .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* ------------------------------------------------------------ «Журнал и тренды», раздел 2 «Состояние пучков» (0.90.0) */
+.bs-pop { text-decoration: underline dotted; text-underline-offset: 3px; }
+.bs-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 10px; margin: 4px 0 10px; }
+.bs-card { border: 1px solid var(--rule); border-radius: var(--radius); padding: 8px 12px 10px; background: var(--calc); min-width: 0; }
+.bs-card.bs-recal { border-color: color-mix(in srgb, var(--err) 55%, var(--rule)); }
+.bs-card > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; margin-bottom: 6px; }
+.bs-card .bs-name { margin: 0; font: 600 15px var(--font-display); }
+.bs-card.bs-recal .bs-name { color: var(--err); }
+.bs-card .chip { white-space: normal; border-radius: 10px; }
+.bs-row { display: grid; grid-template-columns: 112px 1fr; gap: 8px; padding: 5px 0; border-top: 1px solid var(--rule); font-size: 12.5px; }
+.bs-lab { color: var(--muted); font-size: 12px; }
+.bs-val { min-width: 0; overflow-wrap: anywhere; }
+.bs-val b { font: 500 12.5px var(--font-mono); font-variant-numeric: tabular-nums; }
+.bs-val .bs-text { color: var(--ink); }
+.bs-mark { display: inline-block; width: 14px; font: 700 13px var(--font-display); }
+.bs-ok .bs-mark { color: var(--ok); }
+.bs-out .bs-mark, .bs-warn .bs-mark { color: var(--err); }
+.bs-none, .bs-na { color: var(--muted); }
+.bs-none .bs-text { color: var(--muted); }
+.bs-due { display: block; margin: 2px 0 0 14px; font: 500 11.5px var(--font-mono); }
+.bs-due.ok { color: var(--muted); }
+.bs-due.soon { color: var(--warn); }
+.bs-due.overdue { color: var(--err); }
+.bs-reasons { margin: 6px 0 0; padding: 8px 0 0 16px; border-top: 1px dashed var(--rule); display: grid; gap: 6px; font-size: 12.5px; }
+.bs-reasons .src { display: block; color: var(--muted); font-size: 11.5px; }
+#hs-sv-beams { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+@media print { #hs-st-sec details { display: none; } .bs-card { break-inside: avoid; } }

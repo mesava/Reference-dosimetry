@@ -338,6 +338,14 @@ export function normalizeJournal(obj) {
     .filter((x) => x && typeof x === 'object')
     .map((x) => withId({ ...x, rows: arr(x.rows).filter((r) => r && typeof r === 'object'), summary: { ...(x.summary || {}) }, conditions: { ...(x.conditions || {}) } }, 'of'))
     .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  // записи о ремонте и сервисе аппаратов (core/beam-status.js, с 0.90.0): что после них нужно — калибровка или проверка выхода
+  j.services = arr(obj.services)
+    .filter((x) => x && typeof x === 'object')
+    .map((x) => withId({ ...x, beams: arr(x.beams).filter((id) => typeof id === 'string') }, 'sv'))
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  // методика отделения (core/beam-status.js, с 0.90.0): сроки и пороги; пусто — по умолчанию
+  if (obj.policy && typeof obj.policy === 'object' && !Array.isArray(obj.policy)) j.policy = Object.fromEntries(Object.entries(obj.policy).map(([k, v]) => [k, String(v ?? '')]));
+  else delete j.policy;
   // записи рентгенотерапевтических аппаратов (core/kv-records.js, с 0.46.0): измерение аппарата в один день — вкладка kV и итоги
   j.kvRecords = arr(obj.kvRecords)
     .filter((r) => r && typeof r === 'object')

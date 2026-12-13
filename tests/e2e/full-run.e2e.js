@@ -1,7 +1,7 @@
 // Сквозной прогон на вымышленных данных: учреждение, аппарат с пучками фотонов и электронов и геометрией калибровки,
 // электрометр и две камеры → калибровка 6 МВ и 12 МэВ по TRS-398 Rev.1 (числа сверены вручную) → проверки выхода →
 // пластины → «Журнал и тренды» → сеанс. Заодно: пустые вкладки без примера, подтверждение записи при отклонении больше
-// 20 %, камера для электронов, дата в будущем, тренд карты по нескольким дням, сроки калибровки, разделы 7 и 8.
+// 20 %, камера для электронов, дата в будущем, тренд карты по нескольким дням, сроки калибровки, разделы 8 и 9.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, launch, openPage, fillPhotonReadings } from './helpers.js';
@@ -220,7 +220,7 @@ test('сквозной прогон: оборудование → фотоны �
   const spc = await page.locator('#hs-spc-summary').innerText();
   assert.match(spc, /Тренд появится, когда в отсчёте будет не меньше 10 записей за 30 дней/);
   assert.doesNotMatch(spc, /%\/мес/);
-  // разделы 7 и 8 видны и без данных — номера разделов подряд
+  // разделы 8 и 9 видны и без данных — номера разделов подряд
   assert.ok(await page.locator('#hs-check-sec').isVisible());
   assert.match(await page.locator('#hs-check-sec').innerText(), /Проверок второй камерой у этого аппарата пока нет/);
   assert.ok(await page.locator('#hs_check').isHidden());
@@ -241,7 +241,7 @@ test('сквозной прогон: оборудование → фотоны �
   assert.deepEqual(errors, []);
 });
 
-test('«Журнал и тренды» без проверок: разделы 7 и 8 видны с пояснением', async () => {
+test('«Журнал и тренды» без проверок: разделы 8 и 9 видны с пояснением', async () => {
   const { page, errors } = await openPage(browser);
   await page.goto(`${server.url}/index.html#history`);
   await page.evaluate(() => localStorage.setItem('reference-dosimetry.journal.v1', JSON.stringify({ journal: { app: 'reference-dosimetry', module: 'journal', version: 1, machines: [{ id: 'm1', name: 'Аппарат', kind: 'linac', beams: [{ id: 'b1', kind: 'photon', name: '6 МВ' }] }], chambers: [], electrometers: [], sessions: [] } })));
@@ -249,7 +249,7 @@ test('«Журнал и тренды» без проверок: разделы 7
   await page.waitForTimeout(600);
   assert.match(await page.locator('#hs-plates').innerText(), /Проверок этого аппарата в пластинах пока нет/);
   const nums = await page.locator('#module-history .step:not([hidden]) .step-no').allInnerTexts();
-  assert.deepEqual(nums, ['1', '2', '3', '4', '5', '6', '7', '8']);
+  assert.deepEqual(nums, ['1', '2', '3', '4', '5', '6', '7', '8', '9']);
   // по-английски — пояснения переведены
   await page.locator('#lang_en').check();
   await page.waitForTimeout(400);

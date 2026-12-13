@@ -2,6 +2,7 @@
 // (тексты парами L(…)), поэтому при смене языка просто перерисовывается.
 import { L } from '../core/i18n.js';
 import { equipmentDue } from '../core/journal.js';
+import { journalStatus } from '../core/beam-status.js';
 import { $, esc, today, versionText } from './common.js';
 import { getJournal, journalFile } from './journal-store.js';
 import { fmtDate, countWord } from './journal-common.js';
@@ -46,9 +47,29 @@ function journalLine() {
   return text;
 }
 
+/**
+ * Строка о состоянии пучков (с 0.90.0; core/beam-status.js): пучки, которым нужна внеплановая калибровка, и сроки
+ * проверок пучков по методике отделения. Пусто — журнал без измерений пучков.
+ */
+function beamsLine() {
+  const j = getJournal();
+  if (!j.sessions?.length) return '';
+  const st = journalStatus(j, { today: today() });
+  const names = (list) => list.map((x) => `${x.beam.name} (${x.machine.name})`).join(', ');
+  const parts = [];
+  if (st.recal.length) parts.push(L(`Нужна внеплановая калибровка: ${names(st.recal)}.`, `Unscheduled calibration needed: ${names(st.recal)}.`));
+  if (st.verify.length) parts.push(L(`Проверить: ${names(st.verify)}.`, `To check: ${names(st.verify)}.`));
+  if (st.overdue) parts.push(L(`Сроки проверок пучков прошли: ${st.overdue}.`, `Beam checks overdue: ${st.overdue}.`));
+  else if (st.soon) parts.push(L(`Сроки проверок пучков подходят: ${st.soon}.`, `Beam checks due soon: ${st.soon}.`));
+  if (!parts.length) parts.push(L('Пучки в порядке: поводов для внеплановой калибровки нет, сроки проверок не прошли.', 'Beams are all right: no reasons for an unscheduled calibration, no checks overdue.'));
+  return `${esc(parts.join(' '))} <a href="#history" data-goto="history">${esc(L('Состояние пучков', 'Beam status'))}</a>`;
+}
+
 export function renderStart() {
   const root = $('#start-root');
   if (!root) return;
+  const beams = beamsLine();
+  const beamsHtml = beams ? `<p class="start-state start-beams">${beams}</p>` : '';
   root.innerHTML = `
     <section class="hero">
       <div class="hero-text">
@@ -79,6 +100,7 @@ export function renderStart() {
           <li>${go('history', esc(L('Журнал и тренды', 'Journal and trends')), { sub: esc(L('отклонение по датам, k_pol и k_s по калибровкам', 'deviation by date, k_pol and k_s by calibration')).replace(/k_(pol|s)/g, 'k<sub>$1</sub>') })}</li>
         </ol>
         <p class="start-state" role="status">${esc(journalLine())}</p>
+        ${beamsHtml}
       </section>
       <section class="start-card" data-card="dosimetry">
         <h3>${esc(L('Дозиметрия', 'Dosimetry'))}</h3>

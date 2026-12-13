@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <meta name="theme-color" content="#0d6670">
-<link rel="stylesheet" href="src/ui/styles.css?v=0.89.0">
+<link rel="stylesheet" href="src/ui/styles.css?v=0.90.0">
 </head>
 <body>
 <header class="topbar">
@@ -3994,6 +3994,31 @@
       </div>
     </section>
 
+    <section class="step hs-beam" aria-labelledby="hs-st-h" id="hs-st-sec">
+      <header><span class="step-no">2</span><h2 id="hs-st-h">Состояние пучков</h2>
+        <p class="hint">Путь от относительной дозиметрии к абсолютной у каждого пучка аппарата: дозиметр, качество пучка, калибровка в воде, проверка выхода, PDD и профили, выходные факторы — дата и результат последнего измерения и срок следующего по методике отделения. «Нужна внеплановая калибровка» — если после последней калибровки выход вышел за порог отделения, был ремонт, влияющий на дозу, качество пучка вышло за допуск или изменилась дозиметрическая система (AAPM MPPG 8.b, табл. 4, разд. 8.8, 9; TRS-398 Rev.1, разд. 4.3, 4.4.2). Наведите на название звена — что в нём и откуда срок.</p></header>
+      <div id="hs-st-table" data-i18n-skip></div>
+      <details class="jsb-more" id="hs-sv">
+        <summary id="hs-sv-sum">Ремонт и сервис аппарата</summary>
+        <p class="sub-hint">Ремонт, техническое обслуживание или обновление, после которых нужно проверить пучки (AAPM MPPG 8.b, разд. 8.8). Если ремонт влияет на дозу (замена мониторной камеры, перестройка энергии, подстройка выхода), после него нужна калибровка пучков: до записи калибровки у них отметка «нужна внеплановая калибровка». После другого ремонта обычно хватает проверки выхода.</p>
+        <div class="grid">
+          <div class="field"><label for="hs_sv_date">Дата</label><input type="date" id="hs_sv_date"></div>
+          <div class="field"><label for="hs_sv_kind">Работа</label><select id="hs_sv_kind" data-i18n-skip></select></div>
+          <div class="field"><label for="hs_sv_needs">После неё нужна</label><select id="hs_sv_needs" data-i18n-skip></select></div>
+          <div class="field"><label for="hs_sv_staff">Сотрудник</label><input type="text" id="hs_sv_staff"></div>
+          <div class="field span-all"><label for="hs_sv_what">Что сделано</label><input type="text" id="hs_sv_what" placeholder="например, замена магнетрона, акт сервиса № 12"></div>
+          <div class="field span-all"><span class="label">Пучки</span><div id="hs-sv-beams" data-i18n-skip></div></div>
+        </div>
+        <div class="actions"><button type="button" class="primary" id="hs-sv-save">Записать ремонт</button></div>
+        <div class="table-wrap" id="hs-sv-list" data-i18n-skip></div>
+      </details>
+      <details class="jsb-more" id="hs-pol">
+        <summary>Методика отделения: сроки и пороги</summary>
+        <p class="sub-hint">Хранится в журнале и одинакова на всех компьютерах отделения. Пустое поле — значение по умолчанию из AAPM MPPG 8.b (2023), табл. 4: калибровка раз в год с порогом 1 %, проверка выхода раз в месяц с порогом 2 %, PDD, профили и выходные факторы раз в год. Допуск качества пучка — переключатель раздела «Качество пучка по калибровкам».</p>
+        <div class="grid" id="hs-pol-fields" data-i18n-skip></div>
+      </details>
+    </section>
+
     <section class="step hs-kv" aria-labelledby="hs-kv-s2" id="hs-kv-out-sec" hidden>
       <header><span class="step-no">2</span><h2 id="hs-kv-s2">Выход по режимам</h2>
         <p class="hint">Отклонение мощности дозы стандартного тубуса режима от базы — значения «Сравнить с» строки (с 0.47.0 — по умолчанию из последней калибровки режима); по линии на режим. Сплошные значки — калибровка, полые — проверка выхода, пунктир — допуск. Наведите курсор на график, чтобы увидеть значения; остальные аппликаторы — в сводной ниже.</p></header>
@@ -4053,7 +4078,7 @@
     </section>
 
     <section class="step hs-beam" aria-labelledby="hs-s2">
-      <header><span class="step-no">2</span><h2 id="hs-s2">Выход по датам</h2>
+      <header><span class="step-no">3</span><h2 id="hs-s2">Выход по датам</h2>
         <p class="hint">Отклонение дозы от номинального выхода в точке номинала (у ⁶⁰Co — мощности дозы от ожидаемой с поправкой на распад); сплошные значки — калибровка, полые — проверка выхода, пунктир — допуск. Наведите курсор на график, чтобы увидеть значения.</p></header>
       <div class="chart-box" id="hs-chart" data-i18n-skip></div>
       <div class="chart-legend" id="hs-legend" data-i18n-skip></div>
@@ -4061,7 +4086,7 @@
     </section>
 
     <section class="step hs-beam" aria-labelledby="hs-s3">
-      <header><span class="step-no">3</span><h2 id="hs-s3">Контрольная карта</h2>
+      <header><span class="step-no">4</span><h2 id="hs-s3">Контрольная карта</h2>
         <p class="hint">Выход одного пучка относительно его обычного уровня: центральная линия и границы ±2σ и ±3σ, где σ — обычный разброс от измерения к измерению. Карта замечает сдвиг или дрейф раньше, чем выход уйдёт за допуск. Отсчёт начинается заново после подстройки ускорителя и после смены камеры, электрометра или их калибровочных коэффициентов.</p></header>
       <div class="field hs-beam-field"><label for="hs_beam">Пучок</label><select id="hs_beam"></select></div>
       <div class="chart-box" id="hs-spc-chart" data-i18n-skip></div>
@@ -4070,7 +4095,7 @@
     </section>
 
     <section class="step hs-beam" aria-labelledby="hs-s4">
-      <header><span class="step-no">4</span><h2 id="hs-s4">Общая часть записей</h2>
+      <header><span class="step-no">5</span><h2 id="hs-s4">Общая часть записей</h2>
         <p class="hint">Запись журнала — пучки аппарата, измеренные за один день в одном режиме, обычно одной камерой и электрометром, с одними термометром и барометром. Отклонение каждого пучка от его обычного уровня (центральной линии его карты) делится на общую для записи часть (медиана по пучкам) и собственную часть пучка. Сдвинулись все пучки вместе — причина скорее общая: дозиметр, термометр, барометр, N<sub>D,w</sub> или мониторная камера ускорителя. Ушёл один пучок — причина в нём.</p></header>
       <div class="chart-box" id="hs-common-chart" data-i18n-skip></div>
       <div class="chart-legend" id="hs-common-legend" data-i18n-skip></div>
@@ -4078,7 +4103,7 @@
     </section>
 
     <section class="step hs-beam" aria-labelledby="hs-s5">
-      <header><span class="step-no">5</span><h2 id="hs-s5">Калибровки: <button type="button" class="term" data-term="qtrend">качество пучка</button>, k<sub>pol</sub>, k<sub>s</sub> и τ (⁶⁰Co)</h2></header>
+      <header><span class="step-no">6</span><h2 id="hs-s5">Калибровки: <button type="button" class="term" data-term="qtrend">качество пучка</button>, k<sub>pol</sub>, k<sub>s</sub> и τ (⁶⁰Co)</h2></header>
       <div id="hs-q-box">
         <h3 class="hs-sub">Качество пучка по калибровкам</h3>
         <p class="sub-hint">Изменение показателя качества пучка от базы — первой калибровки отсчёта: TPR<sub>20,10</sub> и %dd(10)<sub>x</sub> — в процентах, R<sub>50</sub> — в миллиметрах. Берутся только калибровки с измеренным качеством. Отсчёт начинается заново с записи с отметкой «Новый отсчёт карты» (ремонт, перестройка энергии).</p>
@@ -4095,7 +4120,7 @@
     </section>
 
     <section class="step hs-beam" aria-labelledby="hs-s6">
-      <header><span class="step-no">6</span><h2 id="hs-s6">Записи журнала</h2></header>
+      <header><span class="step-no">7</span><h2 id="hs-s6">Записи журнала</h2></header>
       <div id="hs-sessions" data-i18n-skip></div>
       <div class="actions"><button type="button" id="hs-csv">Выгрузить журнал в CSV</button></div>
       <p class="sub-hint">Таблица всех записей всех аппаратов для Excel: по строке на пучок в записи — дата, режим, доза, отклонение, поправки, камера и сигналы контрольной карты.</p>
@@ -4122,7 +4147,7 @@
     <section class="step" id="hs-report" hidden data-i18n-skip></section>
 
     <section class="step hs-beam" aria-labelledby="hs-s7" id="hs-check-sec" hidden>
-      <header><span class="step-no">7</span><h2 id="hs-s7">Контроль дозиметра</h2>
+      <header><span class="step-no">8</span><h2 id="hs-s7">Контроль дозиметра</h2>
         <p class="hint">Долговременную стабильность дозиметра проверяют контрольным источником или сравнением с другими камерами (TRS-398 Rev.1, разд. 4.4.2). Разброс проверок — оценка сверху долговременной стабильности рабочего дозиметра; её можно перенести в бюджет неопределённости.</p></header>
       <div id="hs-pair-box">
         <h3 class="hs-sub">Вторая камера</h3>
@@ -4155,7 +4180,7 @@
       </div>
     </section>
     <section class="step hs-beam" aria-labelledby="hs-s8" id="hs-plates-sec" hidden>
-      <header><span class="step-no">8</span><h2 id="hs-s8">Проверки в пластинах</h2>
+      <header><span class="step-no">9</span><h2 id="hs-s8">Проверки в пластинах</h2>
         <p class="hint">Проверки выхода в пластинах — не референсные условия: выход относительно калибровки пучка в воде, к которой привязан набор пластин. Контрольная карта каждого пучка — на листе «В пластинах» его вкладки («⁶⁰Co», «МВ фотоны», «Электроны»).</p></header>
       <div class="table-wrap" id="hs-plates" data-i18n-skip></div>
     </section>
@@ -4297,6 +4322,6 @@
   <div class="dlg-body" id="kv-din-body"></div>
 </dialog>
 
-<script type="module" src="src/ui/app.js?v=0.89.0"></script>
+<script type="module" src="src/ui/app.js?v=0.90.0"></script>
 </body>
 </html>
