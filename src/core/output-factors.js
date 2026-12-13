@@ -16,8 +16,11 @@
 // Допуск на отличие от базы (ежегодная проверка): AAPM TG-142 (Klein et al. 2009), табл. III — фотоны 1 % при поле от
 // 4×4 см, 2 % при меньшем; электронные аппликаторы — 2 %. AAPM MPPG 8.b (Krauss et al. 2023), табл. 4, D11 и табл. 8,
 // MLC1: для наименьших полей — 2 % от системы планирования (совпадает с TG-142 для полей меньше 4×4 см).
-// Малые поля (меньше ~3×3 см; MPPG 8.b, D11) — по IAEA TRS-483 (ссылка [12] Rev.1): поправки детектора здесь не
-// применяются, выходной фактор такого поля — с предупреждением.
+// Малые поля (меньше ~3×3 см; MPPG 8.b, D11) — по IAEA TRS-483 (ссылка [12] Rev.1), с 0.89.0 (core/trs483.js): у фотонов
+// 6 и 10 МВ можно выбрать детектор табл. 26/27 (или ввести k вручную) — тогда Ω = M/M_оп · C · k(S_clin)/k(S_оп),
+// S_clin = √(A·B) по FWHM на глубине измерения (ур. (45)), а при опорном поле не 10×10 см — метод промежуточного поля
+// (ур. (48), (49)): Ω умножается на Ω промежуточного поля, измеренный ионизационной камерой. Без выбора детектора
+// поправки не применяются, выходной фактор малого поля — с предупреждением.
 //
 // Хранение: у пучка — базовая таблица на каждую геометрию (beam.ofBase[ключ]; ключ — геометрия РИП/РИО, расстояние,
 // глубина, к которой отнесены факторы, клин); замена — с причиной, прежняя остаётся в beam.ofBaseHistory. Измерения —
@@ -27,6 +30,7 @@ import { beamOf, beamKind, uid } from './journal.js';
 import { parseNumber, isBlank, parseSeries } from './units.js';
 import { swAirBurns, SW_Y_RANGE, SW_R50_RANGE } from './edepth.js';
 import { BASE_REASONS } from './depth-dose.js';
+import { k483, sclin, detector483, tableText } from './trs483.js';
 
 export { BASE_REASONS };
 
@@ -268,9 +272,36 @@ export function refIndex(rows, kind) {
 }
 
 /**
+ * Режим малых полей TRS-483 (только фотоны): small — { det: id из core/trs483.js | 'manual' | '', table: 26 | 27 | null,
+ * intOf: Ω промежуточного поля по камере }. Возвращает { on, manual, det, table, intOf }.
+ */
+export function smallSetup(kind, small) {
+  const id = String(small?.det ?? '');
+  if (kind !== 'photon' || !id) return { on: false, manual: false, det: null, table: null, intOf: NaN };
+  const manual = id === 'manual';
+  const det = manual ? null : detector483(id);
+  if (!manual && !det) return { on: false, manual: false, det: null, table: null, intOf: NaN };
+  const table = small?.table === 26 || small?.table === 27 ? small.table : null;
+  return { on: true, manual, det, table, intOf: parseNumber(small?.intOf) };
+}
+
+/**
+ * Расстояние от источника до точки измерения в долях 100 см — во столько раз поле на глубине больше установленного
+ * (размер поля коллиматора задан на 100 см): РИП — (РИП + d)/100, РИО — РИО/100.
+ */
+export function fieldScale(c = {}) {
+  const dist = Number(c.distCm);
+  const d = Number(c.depthCm);
+  if (!(dist > 0)) return 1;
+  return c.setup === 'ssd' ? (dist + (d >= 0 ? d : 0)) / 100 : dist / 100;
+}
+
+/**
  * Выходные факторы по показаниям.
- * input — { rows: [{ x, y, m, conv, applicator, cutout, z, ref }] (строки формы — текст), conditions, detectorType, r50, fff }.
- * Возвращает { rows: [{ key, label, eq, m, conv, ratio, corr, of, tol, isRef, errors }], ref, messages, ok }.
+ * input — { rows: [{ x, y, m, conv, applicator, cutout, z, ref, fa, fb, kman }] (строки формы — текст), conditions,
+ * detectorType, r50, fff, small }. fa, fb — FWHM поля на глубине измерения (поперёк и вдоль), kman — k вручную.
+ * Возвращает { rows: [{ key, label, eq, m, conv, ratio, corr, s, sFrom, k, u, kStatus, of, tol, isRef, errors }], ref,
+ * messages, ok, small }.
  */
 export function computeOf(kind, input = {}) {
   const c = { ...defaultConditions(kind), ...(input.conditions || {}) };
@@ -281,6 +312,8 @@ export function computeOf(kind, input = {}) {
   const chamber = isChamberDetector(input.detectorType);
   const r50 = parseNumber(input.r50);
   const ri = refIndex(src, kind);
+  const sm = smallSetup(kind, input.small);
+  const scale = fieldScale(c);
   const rows = src.map((r, i) => {
     const errors = [];
     const x = parseNumber(r.x);
@@ -302,7 +335,27 @@ export function computeOf(kind, input = {}) {
     const z = parseNumber(r.z);
     if (kind === 'electron' && chamber && !empty && !(z > 0)) errors.push(L('нет глубины z', 'no depth z'));
     const eq = kind === 'electron' ? NaN : equivSquare(x, y);
-    return { key, empty, label: key ? rowText(key) : '—', x, y, eq, m, conv: cv, z, applicator: String(r.applicator ?? ''), cutout: String(r.cutout ?? ''), isRef: i === ri, errors, ratio: NaN, corr: NaN, of: NaN, tol: ofTol(kind, eq) };
+    // эквивалентный квадрат малого поля (TRS-483, ур. (45)): по FWHM, иначе по установке, спроецированной на глубину
+    let s = NaN;
+    let sFrom = '';
+    let aspect = NaN;
+    if (sm.on) {
+      const fa = parseNumber(r.fa);
+      const fb = parseNumber(r.fb);
+      if (!isBlank(r.fa) || !isBlank(r.fb)) {
+        if (fa > 0 && fb > 0) {
+          s = sclin(fa, fb);
+          sFrom = 'fwhm';
+          aspect = fa / fb;
+        } else if (!empty || i === ri) errors.push(L('FWHM: нужны оба размера', 'FWHM: both sizes needed'));
+      } else if (x > 0 && y > 0) {
+        s = sclin(x, y) * scale;
+        sFrom = 'nominal';
+        aspect = x / y;
+      }
+    }
+    const kman = parseNumber(r.kman);
+    return { key, empty, label: key ? rowText(key) : '—', x, y, eq, m, conv: cv, z, applicator: String(r.applicator ?? ''), cutout: String(r.cutout ?? ''), isRef: i === ri, errors, ratio: NaN, corr: NaN, s, sFrom, aspect, kman, k: NaN, u: NaN, kStatus: '', kRatio: NaN, of: NaN, tol: ofTol(kind, eq) };
   });
   // повторяющиеся поля
   const seen = new Map();
@@ -317,7 +370,40 @@ export function computeOf(kind, input = {}) {
     add('error', L(kind === 'electron' ? 'Отметьте опорный аппликатор (стандартные условия).' : 'Нет опорного поля 10×10 см: добавьте его или отметьте опорное поле.', kind === 'electron' ? 'Mark the reference applicator (reference conditions).' : 'No 10×10 cm reference field: add it or mark the reference field.'));
     return { rows, ref: null, messages: msgs, ok: false, conditions: c };
   }
-  if (kind !== 'electron' && !(Math.abs(ref.x - 10) < 0.05 && Math.abs(ref.y - 10) < 0.05)) {
+  const isTen = (r) => Math.abs(r.x - 10) < 0.05 && Math.abs(r.y - 10) < 0.05;
+  const inter = sm.on && !isTen(ref);
+  if (sm.on) {
+    // поправки детектора k(S_clin) (TRS-483, табл. 26, 27 или вручную)
+    if (!sm.manual && !sm.table) add('error', L('Для этой энергии в TRS-483 нет таблицы поправок (только 6 и 10 МВ, табл. 26 и 27): выберите «k вручную» и введите поправки по измерению или расчёту Монте-Карло.', 'TRS-483 has no correction table for this energy (only 6 and 10 MV, Tables 26 and 27): choose “k entered manually” and enter corrections from a measurement or a Monte Carlo calculation.'));
+    for (const r of rows) {
+      if (r.empty && !r.isRef) continue;
+      if (sm.manual) {
+        if (r.kman > 0) {
+          r.k = r.kman;
+          r.kStatus = 'manual';
+        } else if (isTen(r)) {
+          r.k = 1;
+          r.kStatus = 'ok';
+        } else r.errors.push(L('нет k', 'no k'));
+        continue;
+      }
+      if (!sm.table) {
+        r.errors.push(L('нет k', 'no k'));
+        continue;
+      }
+      const q = k483(sm.det, r.s, sm.table);
+      r.kStatus = q.status;
+      r.u = q.u;
+      if (q.status === 'ok' || q.status === 'large') r.k = q.k;
+      else if (q.status === 'small') r.errors.push(L(`детектор не годится для S = ${fmtN(r.s, 2)} см: в TRS-483 его k есть от ${fmtN(q.sMin, 1)} см`, `the detector is not suitable for S = ${fmtN(r.s, 2)} cm: TRS-483 gives its k from ${fmtN(q.sMin, 1)} cm`));
+      else if (!r.errors.length) r.errors.push(L('нет размера поля', 'no field size'));
+    }
+    if (inter && !(sm.intOf > 0)) {
+      add('error', L(`Опорное поле — ${ref.label}, не 10×10 см: это метод промежуточного поля. Введите выходной фактор этого поля, измеренный ионизационной камерой относительно 10×10 см (TRS-483, разд. 6.5.3, ур. (48)).`, `The reference field is ${ref.label}, not 10×10 cm: this is the intermediate field method. Enter the output factor of this field measured with an ionization chamber relative to 10×10 cm (TRS-483, Sec. 6.5.3, Eq. (48)).`));
+      return { rows, ref, messages: msgs, ok: false, conditions: c, small: sm };
+    }
+  }
+  if (kind !== 'electron' && !isTen(ref) && !inter) {
     add('warn', L('Опорное поле — не 10×10 см: выходные факторы нормированы на другое поле. Стандартное поле TRS-398 Rev.1 — 10×10 см (разд. 5.6.2, 6.7.2).', 'The reference field is not 10×10 cm: the output factors are normalized to another field. The TRS-398 Rev.1 reference field is 10×10 cm (Secs 5.6.2, 6.7.2).'));
   }
   // s_w,air для ионизационной камеры в электронах (табл. 22)
@@ -339,6 +425,12 @@ export function computeOf(kind, input = {}) {
       else r.corr = swAirBurns(r50, r.z) / swRef;
       if (r.errors.length) continue;
     }
+    if (sm.on) {
+      if (!fin(r.k) || !fin(ref.k)) continue;
+      r.kRatio = r.k / ref.k;
+      r.of = r.ratio * r.corr * r.kRatio * (inter ? sm.intOf : 1);
+      continue;
+    }
     r.of = r.ratio * r.corr;
   }
   if (ref.errors.length) add('error', L(`Опорное поле: ${ref.errors.join(', ')}.`, `Reference field: ${ref.errors.join(', ')}.`));
@@ -346,13 +438,14 @@ export function computeOf(kind, input = {}) {
   if (bad) add('warn', L(`Строк с ошибкой: ${bad} — их выходной фактор не считается.`, `Rows with an error: ${bad}; their output factor is not calculated.`));
   // предупреждения по TRS-398 Rev.1 и MPPG 8.b
   const eqs = rows.filter((r) => !r.empty).map((r) => r.eq).filter(fin);
-  if (kind !== 'electron' && eqs.some((e) => e < 3 - 1e-9)) {
+  if (sm.on) smallMessages(add, rows, ref, sm, c, inter);
+  else if (kind !== 'electron' && eqs.some((e) => e < 3 - 1e-9)) {
     add('warn', L('Есть поля меньше 3×3 см (эквивалентный квадрат): это малые поля. Их выходные факторы измеряют по IAEA TRS-483 подходящим детектором с поправкой k для детектора и поля; здесь эта поправка не применяется (AAPM MPPG 8.b, D11; TRS-398 Rev.1, разд. 6.7.2, ссылка [12]).', 'Some fields are below 3×3 cm (equivalent square): these are small fields. Their output factors are measured per IAEA TRS-483 with a suitable detector and the detector- and field-specific correction k, which is not applied here (AAPM MPPG 8.b, D11; TRS-398 Rev.1, Sec. 6.7.2, ref. [12]).'));
   }
   if (kind !== 'electron' && eqs.some((e) => e < 5 - 1e-9)) {
     add('info', L('Поля меньше примерно 5×5 см: перед измерением особенно важно совместить центральную ось пучка и коллиматора с опорной точкой детектора (TRS-398 Rev.1, разд. 6.7.2).', 'Fields below about 5×5 cm: aligning the beam and collimator central axis with the detector reference point is especially important (TRS-398 Rev.1, Sec. 6.7.2).'));
   }
-  if (input.fff && chamber) {
+  if (input.fff && chamber && !sm.on) {
     add('warn', L(`Пучок БВФ: показания ионизационной камеры занижены из-за усреднения по объёму, и поправка k_vol зависит от размера поля и глубины. Для выходных факторов БВФ избегайте камер с длинной полостью${fin(input.lengthMm) ? ` (у выбранной — ${fmtN(input.lengthMm)} мм)` : ''} и плоскопараллельных с большим собирающим электродом (TRS-398 Rev.1, разд. 6.7.2, 4.4.3.5).`, `FFF beam: ionization chamber readings are low because of volume averaging, and k_vol depends on the field size and depth. For FFF output factors avoid chambers with a long cavity${fin(input.lengthMm) ? ` (the selected one: ${fmtN(input.lengthMm, 1)} mm)` : ''} and plane-parallel chambers with a large collecting electrode (TRS-398 Rev.1, Secs 6.7.2, 4.4.3.5).`));
   }
   if (kind !== 'electron' && Number(c.wedge) > 0) {
@@ -364,7 +457,34 @@ export function computeOf(kind, input = {}) {
     add('info', L('Измеряйте каждое поле на его глубине максимума z_max: при малых полях и высоких энергиях она меньше, чем у опорного поля (TRS-398 Rev.1, разд. 7.7.2).', 'Measure each field at its own depth of maximum z_max: for small fields and high energies it is shallower than for the reference field (TRS-398 Rev.1, Sec. 7.7.2).'));
   }
   const ok = rows.some((r) => fin(r.of) && !r.isRef);
-  return { rows, ref, messages: msgs, ok, conditions: c };
+  return { rows, ref, messages: msgs, ok, conditions: c, small: sm };
+}
+
+/** Замечания режима малых полей TRS-483. */
+function smallMessages(add, rows, ref, sm, c, inter) {
+  const name = sm.manual ? L('k введены вручную', 'k entered manually') : `${sm.det.name}, ${tableText(sm.table)}`;
+  add('info', L(
+    `Малые поля по TRS-483: ${name}. Ω = M/M_оп · k(S_clin)${inter ? `/k(S_оп) · Ω_камеры(${ref.label}) — метод промежуточного поля (ур. (48), (49))` : ' (ур. (47))'}; S_clin = √(A·B) по FWHM на глубине измерения (ур. (45)).`,
+    `Small fields per TRS-483: ${name}. Ω = M/M_ref · k(S_clin)${inter ? `/k(S_ref) · Ω_chamber(${ref.label}), the intermediate field method (Eqs (48), (49))` : ' (Eq. (47))'}; S_clin = √(A·B) from the FWHM at the measurement depth (Eq. (45)).`,
+  ));
+  const used = rows.filter((r) => !r.empty || r.isRef);
+  const depth = Number(c.depthCm);
+  if (!sm.manual && fin(depth) && Math.abs(depth - 10) > 0.05) {
+    add('warn', L(`Таблицы 26 и 27 TRS-483 — для глубины 10 см, а измерено на ${fmtN(depth)} см. На меньшей глубине поправки ближе к 1 (прил. II: линейный член ×0,85 на 5 см, ×0,35 на z_max); табличные k здесь — с дополнительной неопределённостью.`, `TRS-483 Tables 26 and 27 are for a depth of 10 cm, while the measurement is at ${fmtN(depth)} cm. At shallower depths the corrections are closer to 1 (App. II: linear term ×0.85 at 5 cm, ×0.35 at z_max); the tabulated k carry an extra uncertainty here.`));
+  }
+  const nominal = used.filter((r) => r.sFrom === 'nominal' && fin(r.s) && r.s < 3 - 1e-9);
+  if (nominal.length) {
+    add('warn', L(`Полей меньше 3 см без FWHM: ${nominal.length}. Для них S_clin взят по установке коллиматора, спроецированной на глубину; у малых полей МЛК дозиметрическая ширина (FWHM профиля на глубине измерения) заметно отличается от установки — введите FWHM поперёк и вдоль (TRS-483, разд. 6.5.2).`, `Fields below 3 cm without FWHM: ${nominal.length}. Their S_clin uses the collimator setting projected to the depth; for small MLC fields the dosimetric width (profile FWHM at the measurement depth) differs noticeably from the setting: enter the FWHM across and along (TRS-483, Sec. 6.5.2).`));
+  }
+  const odd = used.filter((r) => fin(r.aspect) && (r.aspect <= 0.7 || r.aspect >= 1.4));
+  if (odd.length) {
+    add('warn', L(`Поля с отношением сторон вне 0,7–1,4: ${odd.map((r) => r.label).join(', ')}. Для них √(A·B) хуже представляет поле, и неопределённость k больше, чем в табл. 37 (TRS-483, разд. 6.5.2).`, `Fields with an aspect ratio outside 0.7–1.4: ${odd.map((r) => r.label).join(', ')}. √(A·B) represents them less well, and the k uncertainty is larger than in Table 37 (TRS-483, Sec. 6.5.2).`));
+  }
+  const big = used.filter((r) => r.kStatus === 'large' && !r.isRef && fin(r.s) && r.s > 10 + 1e-9);
+  if (big.length && sm.det && sm.det.type !== 'chamber') {
+    add('info', L('Поля больше 10 см: поправки TRS-483 для них нет (k = 1), а показания твердотельного детектора в больших полях завышены. Большие поля измеряйте ионизационной камерой.', 'Fields above 10 cm: TRS-483 gives no correction (k = 1), and a solid-state detector over-responds in large fields. Measure large fields with an ionization chamber.'));
+  }
+  add('info', L('Измеряйте опорное поле до и после малых полей (дрейф выхода), подходите к размеру поля МЛК с одной стороны или усредняйте подход сверху и снизу (гистерезис), центрируйте детектор по профилям (TRS-483, разд. 6.2, 6.5.4).', 'Measure the reference field before and after the small fields (output drift), approach the MLC field size from one side or average the approaches from above and below (hysteresis), centre the detector by the profiles (TRS-483, Secs 6.2, 6.5.4).'));
 }
 
 // ---------------------------------------------------------------- база и сравнение
@@ -491,6 +611,7 @@ export function recordOfCheck(j, beamId, input, { today = '' } = {}) {
     notes: String(input.notes ?? ''),
     detector: String(input.detector ?? ''),
     detectorType: String(input.detectorType ?? ''),
+    ...(res.small?.on ? { small: { det: res.small.manual ? 'manual' : res.small.det.id, table: res.small.table, intOf: res.ref && !(Math.abs(res.ref.x - 10) < 0.05 && Math.abs(res.ref.y - 10) < 0.05) ? cleanNum(res.small.intOf) : null } } : {}),
     r50: kind === 'electron' ? cleanNum(parseNumber(input.r50)) : null,
     conditions: input.conditions ?? {},
     rows: res.rows.filter((r) => r.key && fin(r.of)).map((r) => {
@@ -502,6 +623,7 @@ export function recordOfCheck(j, beamId, input, { today = '' } = {}) {
         conv: cleanNum(r.conv),
         z: kind === 'electron' ? cleanNum(r.z) : null,
         corr: cleanNum(r.corr),
+        ...(fin(r.k) ? { s: cleanNum(r.s), sFrom: r.sFrom, k: cleanNum(r.k) } : {}),
         of: cleanNum(r.of),
         base: cleanNum(c?.base),
         dev: cleanNum(c?.dev),

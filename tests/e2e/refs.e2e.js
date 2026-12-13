@@ -38,7 +38,7 @@ test('«Литература»: на всю ширину, у каждого ис
   const c = await coversLoaded(page);
   assert.equal(c.items, 32); // 31 источник + «Как цитировать»
   assert.equal(c.imgs + c.stubs, c.items);
-  assert.equal(c.stubs, 13);
+  assert.equal(c.stubs, 12);
   // ширина — как у шапки (не узкая колонка): страница и подвал шире 1500 px
   const w = await page.locator('main.refs-page').evaluate((e) => e.getBoundingClientRect().width);
   assert.ok(w > 1500, `ширина страницы ${w}`);
@@ -73,7 +73,7 @@ test('«Литература» в автономном файле: миниат�
   await page.goto(`${pathToFileURL(ROOT).href}dist/index.html#refs`);
   await page.waitForSelector('#module-refs:not([hidden])');
   const c = await coversLoaded(page);
-  assert.equal(c.imgs, 19);
+  assert.equal(c.imgs, 20);
   assert.ok(c.srcs.every((s) => s.startsWith('data:image/')), c.srcs.find((s) => !s.startsWith('data:')));
   assert.deepEqual(errors, []);
 });

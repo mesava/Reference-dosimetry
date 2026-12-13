@@ -3,6 +3,8 @@
 // (из системы планирования или измерение при вводе в работу), отличие от неё с допуском TG-142 и тренд по полям.
 // Расчёт — core/output-factors.js. База — у пучка журнала (beam.ofBase), измерения — в журнале (j.ofChecks);
 // черновик листа (свой у каждого вида пучков) — в этом браузере.
+// С 0.89.0 у фотонов — малые поля по IAEA TRS-483 (core/trs483.js): детектор табл. 26/27 или k вручную, FWHM полей,
+// S_clin и k в таблице показаний, метод промежуточного поля.
 import { L } from '../core/i18n.js';
 import {
   BASE_REASONS, ofKey, ofKeyText, rowText, rowKey, defaultConditions, parseOfTable, parseReadings, computeOf, compareOf,
@@ -13,7 +15,7 @@ import { pddKey } from '../core/scan-keys.js';
 import { interp } from '../core/bd-analysis.js';
 import { lastCalibration, chamberText, isRetired } from '../core/journal.js';
 import { findChamber } from '../core/chambers.js';
-import { parseNumber } from '../core/units.js';
+import { parseNumber, parseBeamName } from '../core/units.js';
 import { $, esc, fmt, fmtSigned, richText, today, armButton } from './common.js';
 import { makeCombo } from './widgets.js';
 import { getJournal, updateJournal, onJournal } from './journal-store.js';
@@ -21,15 +23,16 @@ import { fmtDate, monthLabel, monthTicks, dayToIso } from './journal-common.js';
 import { scatterChart, legendSwatch } from './chart.js';
 import { sessionMachines, machineBeams } from '../core/session.js';
 import { ofTip } from './of-tips.js';
+import { DETECTORS_483, detector483, detectorForChamber, tableFor, tableText, groupText } from '../core/trs483.js';
 
 const KEY = 'reference-dosimetry.of';
 const KINDS = ['cobalt', 'photon', 'electron'];
-const emptyRow = (kind) => (kind === 'electron' ? { applicator: '', cutout: '', z: '', m: '', ref: false } : { x: '', y: '', m: '', conv: '', ref: false });
+const emptyRow = (kind) => (kind === 'electron' ? { applicator: '', cutout: '', z: '', m: '', ref: false } : { x: '', y: '', m: '', conv: '', fa: '', fb: '', kman: '', ref: false });
 const starterRows = (kind) =>
   kind === 'electron'
     ? [{ ...emptyRow(kind), applicator: '10×10', ref: true }, { ...emptyRow(kind), applicator: '6×6' }, { ...emptyRow(kind), applicator: '15×15' }]
     : ['10', '5', '20'].map((s, i) => ({ ...emptyRow(kind), x: s, y: s, ref: i === 0 }));
-const draftDefaults = (kind) => ({ machineId: '', beamId: '', cond: defaultConditions(kind), detector: '', r50: '', rows: starterRows(kind), staff: '', notes: '', reason: '', tps: '', tableText: '', keySel: '', field: '', date: '', mdate: '' });
+const draftDefaults = (kind) => ({ machineId: '', beamId: '', cond: defaultConditions(kind), detector: '', small: '', intOf: '', r50: '', rows: starterRows(kind), staff: '', notes: '', reason: '', tps: '', tableText: '', keySel: '', field: '', date: '', mdate: '' });
 const drafts = Object.fromEntries(KINDS.map((k) => [k, draftDefaults(k)]));
 let kind = 'photon';
 let draft = drafts[kind];
@@ -100,17 +103,30 @@ function detectorOf(j) {
   return { type: 'chamber', name: L('ионизационная камера', 'ionization chamber'), lengthMm: NaN };
 }
 
+/** Номинальная энергия пучка фотонов, МВ (из формы пучка или подписи). */
+function beamEnergy(beam) {
+  const e = parseNumber(beam?.form?.meta_energy);
+  return Number.isFinite(e) ? e : parseBeamName(beam?.name).energy;
+}
+/** Малые поля TRS-483 (только фотоны): { det, table, intOf } для computeOf; det '' — не применять. */
+function smallOf(c) {
+  if (kind !== 'photon' || !draft.small) return null;
+  return { det: draft.small, table: tableFor(beamEnergy(c.beam)), intOf: draft.intOf };
+}
+const smallOn = () => kind === 'photon' && !!draft.small && (draft.small === 'manual' || !!detector483(draft.small));
+
 /** Расчёт по черновику. */
 function calcNow(j, c) {
   const det = detectorOf(j);
-  return computeOf(kind, { rows: draft.rows, conditions: draft.cond, detectorType: det.type, r50: draft.r50, fff: isFff(c.beam), lengthMm: det.lengthMm });
+  const d483 = smallOn() && draft.small !== 'manual' ? detector483(draft.small) : null;
+  return computeOf(kind, { rows: draft.rows, conditions: draft.cond, detectorType: d483?.type ?? det.type, r50: draft.r50, fff: isFff(c.beam), lengthMm: det.lengthMm, small: smallOf(c) });
 }
 
 // ------------------------------------------------------------ разметка
 function introHtml() {
   return `<p class="sub-hint sc-intro">${esc(L(
-    'Выходные факторы полей по показаниям детектора: отношение к опорному полю 10×10 см (у электронов — к опорному аппликатору), при необходимости с пересчётом к глубине максимума. У пучка хранится базовая таблица — из системы планирования или измерение при вводе в работу; последующие измерения сравниваются с ней с допуском TG-142 и складываются в тренд по полям.',
-    'Field output factors from detector readings: the ratio to the 10×10 cm reference field (for electrons, to the reference applicator), referred to the depth of maximum if needed. The beam keeps a baseline table, from the planning system or the commissioning measurement; later measurements are compared with it with the TG-142 tolerance and build a trend per field.',
+    'Выходные факторы полей по показаниям детектора: отношение к опорному полю 10×10 см (у электронов — к опорному аппликатору), при необходимости с пересчётом к глубине максимума; у фотонов 6 и 10 МВ малые поля — с поправками детектора по TRS-483. У пучка хранится базовая таблица — из системы планирования или измерение при вводе в работу; последующие измерения сравниваются с ней с допуском TG-142 и складываются в тренд по полям.',
+    'Field output factors from detector readings: the ratio to the 10×10 cm reference field (for electrons, to the reference applicator), referred to the depth of maximum if needed; for 6 and 10 MV photons, small fields with the TRS-483 detector corrections. The beam keeps a baseline table, from the planning system or the commissioning measurement; later measurements are compared with it with the TG-142 tolerance and build a trend per field.',
   ))}</p>`;
 }
 
@@ -140,9 +156,33 @@ function condCardHtml(j, c) {
       <div class="field"><label for="of_beam">${esc(L('Энергия', 'Energy'))}</label><select id="of_beam">${beamOpts}</select></div>
       ${photonGeo}
       <div class="field span-2"><label for="of_detector"><span${ofTip('detector')}>${esc(L('Детектор', 'Detector'))}</span></label><select id="of_detector">${detOpts}</select></div>
+      ${kind === 'photon' ? smallFieldsHtml(c) : ''}
     </div>
     <p class="sub-hint">${esc(L('Таблица для условий', 'Table for the conditions'))}: <b>${esc(ofKeyText(keyNow()))}</b>${isFff(c.beam) ? ` · ${esc(L('пучок БВФ', 'FFF beam'))}` : ''}. ${esc(L('Базовая таблица и тренд — свои для каждой геометрии, расстояния, глубины и клина.', 'Each geometry, distance, depth and wedge has its own baseline table and trend.'))}</p>
   </section>`;
+}
+
+/** Выбор детектора TRS-483 и Ω промежуточного поля (фотоны). */
+function smallFieldsHtml(c) {
+  const e = beamEnergy(c.beam);
+  const t = tableFor(e);
+  const grp = (label, list) => `<optgroup label="${esc(label)}">${list.map((d) => opt(d.id, d.name, draft.small)).join('')}</optgroup>`;
+  const opts = [
+    opt('', L('не применять', 'not applied'), draft.small),
+    grp(L('Ионизационные камеры', 'Ionization chambers'), DETECTORS_483.filter((d) => d.type === 'chamber' && d.group !== 'liquidIC')),
+    grp(L('Твердотельные и прочие детекторы', 'Solid-state and other detectors'), DETECTORS_483.filter((d) => d.type !== 'chamber' || d.group === 'liquidIC')),
+    opt('manual', L('k вручную (измерение, Монте-Карло)', 'k entered manually (measurement, Monte Carlo)'), draft.small),
+  ].join('');
+  const d = detector483(draft.small);
+  const note = !draft.small
+    ? L('Поправки k не применяются; поля меньше 3×3 см — с предупреждением.', 'No k corrections; fields below 3×3 cm get a warning.')
+    : draft.small === 'manual'
+      ? L('k каждого поля — в столбце «k» таблицы показаний (относительно 10×10 см).', 'The k of each field goes to the “k” column of the readings table (relative to 10×10 cm).')
+      : t
+        ? `${tableText(t)}${d?.group ? `; ${L('неопределённость k по табл. 37', 'k uncertainty per Table 37')}: ${groupText(d.group)}` : ''}.`
+        : L(`Для ${Number.isFinite(e) ? `${fmt(e, 0)} МВ` : 'этой энергии'} в TRS-483 таблицы нет (только 6 и 10 МВ) — выберите «k вручную».`, `TRS-483 has no table for ${Number.isFinite(e) ? `${fmt(e, 0)} MV` : 'this energy'} (only 6 and 10 MV): choose “k entered manually”.`);
+  return `<div class="field span-2"><label for="of_small"><span${ofTip('k483')}>${esc(L('Малые поля: поправки TRS-483', 'Small fields: TRS-483 corrections'))}</span></label><select id="of_small">${opts}</select><small class="of-small-note">${esc(note)}</small></div>
+    ${draft.small ? `<div class="field"><label for="of_intof"><span${ofTip('inter')}>${esc(L('Ω промежуточного поля (камера)', 'Ω of the intermediate field (chamber)'))}</span></label><input type="text" inputmode="decimal" id="of_intof" value="${esc(draft.intOf)}" placeholder="${esc(L('если опорное не 10×10', 'if the reference is not 10×10'))}"></div>` : ''}`;
 }
 
 function baseTableHtml(base) {
@@ -194,11 +234,14 @@ function baseCardHtml(j, c) {
 
 function rowsTableHtml(j, c, res, base) {
   const conv = !isEl() && (draft.cond.toDmax === 'pdd' || draft.cond.toDmax === 'tmr') ? draft.cond.toDmax : '';
+  const sm = smallOn();
+  const manual = sm && draft.small === 'manual';
+  const smallHead = sm ? `<th><span${ofTip('fwhm')}>FWHM X, ${esc(L('см', 'cm'))}</span></th><th><span${ofTip('fwhm')}>FWHM Y, ${esc(L('см', 'cm'))}</span></th><th class="v"><span${ofTip('sclin')}><span class="nocase">S<sub>clin</sub></span>, ${esc(L('см', 'cm'))}</span></th><th class="v"><span${ofTip('kq')} class="nocase">k</span></th>` : '';
   const cmp = compareOf(res.rows, base, kind);
   const cmpBy = new Map(cmp.rows.map((r) => [r.key, r]));
   const head = isEl()
     ? `<th><span${ofTip('ref')}>${esc(L('Опорн.', 'Ref.'))}</span></th><th>${esc(L('Аппликатор', 'Applicator'))}</th><th>${esc(L('Вырезка', 'Cutout'))}</th><th><span class="nocase">z</span>, ${esc(L('см', 'cm'))}</th>`
-    : `<th><span${ofTip('ref')}>${esc(L('Опорн.', 'Ref.'))}</span></th><th>X, ${esc(L('см', 'cm'))}</th><th>Y, ${esc(L('см', 'cm'))}</th><th class="v"><span${ofTip('eq')}>${esc(L('Экв. кв.', 'Eq. sq.'))}</span></th>${conv ? `<th><span${ofTip(conv)}>${conv === 'pdd' ? 'PDD(d), %' : 'TMR(d)'}</span></th>` : ''}`;
+    : `<th><span${ofTip('ref')}>${esc(L('Опорн.', 'Ref.'))}</span></th><th>X, ${esc(L('см', 'cm'))}</th><th>Y, ${esc(L('см', 'cm'))}</th><th class="v"><span${ofTip('eq')}>${esc(L('Экв. кв.', 'Eq. sq.'))}</span></th>${conv ? `<th><span${ofTip(conv)}>${conv === 'pdd' ? 'PDD(d), %' : 'TMR(d)'}</span></th>` : ''}${smallHead}`;
   const corrHead = isEl() ? `<th class="v"><span${ofTip('sw')}>${esc(L('Попр. s_w,air', 's_w,air corr.')).replace('s_w,air', 's<sub>w,air</sub>')}</span></th>` : '';
   const body = draft.rows
     .map((r, i) => {
@@ -207,11 +250,11 @@ function rowsTableHtml(j, c, res, base) {
       const inp = (f, w = '') => `<input type="text" class="of-in${w}" data-row="${i}" data-f="${f}" value="${esc(r[f] ?? '')}" aria-label="${esc(f)}">`;
       const cells = isEl()
         ? `${inp('applicator')}</td><td>${inp('cutout')}</td><td>${inp('z', ' n')}`
-        : `${inp('x', ' n')}</td><td>${inp('y', ' n')}</td><td class="v" data-out="eq">${esc(Number.isFinite(x?.eq) ? fmt(x.eq, 1) : '—')}${conv ? `</td><td>${inp('conv', ' n')}` : ''}`;
+        : `${inp('x', ' n')}</td><td>${inp('y', ' n')}</td><td class="v" data-out="eq">${esc(Number.isFinite(x?.eq) ? fmt(x.eq, 1) : '—')}${conv ? `</td><td>${inp('conv', ' n')}` : ''}${sm ? `</td><td>${inp('fa', ' n')}</td><td>${inp('fb', ' n')}</td><td class="v" data-out="s">—</td><td class="v"${manual ? '' : ' data-out="k"'}>${manual ? inp('kman', ' n') : '—'}` : ''}`;
       return `<tr data-i="${i}"><td class="of-ref"><input type="radio" name="of_ref" value="${i}"${x?.isRef ? ' checked' : ''} aria-label="${esc(L('опорное поле', 'reference field'))}"></td><td>${cells}</td><td>${inp('m', ' m')}</td>${isEl() ? `<td class="v" data-out="corr">—</td>` : ''}<td class="v" data-out="of">—</td><td class="v" data-out="base">${esc(num3(cm?.base))}</td><td class="v" data-out="dev">—</td><td><button type="button" class="link-btn danger" data-of-del-row="${i}" aria-label="${esc(L('Убрать строку', 'Remove the row'))}">×</button></td></tr>`;
     })
     .join('');
-  return `<div class="table-wrap"><table class="factors of-rows"><thead><tr>${head}<th><span${ofTip('m')}>M</span></th>${corrHead}<th class="v"><span${ofTip('of')}>Ω</span></th><th class="v">${esc(L('Ω базы', 'Ω base'))}</th><th class="v"><span${ofTip('dev')}>${esc(L('Отличие', 'Difference'))}</span></th><th></th></tr></thead><tbody>${body}</tbody></table></div>`;
+  return `<div class="table-wrap"><table class="factors of-rows${sm ? ' of-small' : ''}"><thead><tr>${head}<th><span${ofTip('m')}>M</span></th>${corrHead}<th class="v"><span${ofTip('of')}>Ω</span></th><th class="v">${esc(L('Ω базы', 'Ω base'))}</th><th class="v"><span${ofTip('dev')}>${esc(L('Отличие', 'Difference'))}</span></th><th></th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
 function measCardHtml(j, c) {
@@ -265,8 +308,15 @@ function updateCalc(j, c) {
     };
     const err = x?.errors?.length ? x.errors.join(', ') : '';
     set('eq', Number.isFinite(x?.eq) ? fmt(x.eq, 1) : '—');
+    const starred = x?.sFrom === 'nominal' && x.s < 3;
+    set('s', Number.isFinite(x?.s) ? `${fmt(x.s, 2)}${starred ? '*' : ''}` : '—');
+    set('k', Number.isFinite(x?.k) ? fmt(x.k, 3) : '—');
+    const kc = tr.querySelector('[data-out="k"]');
+    if (kc) kc.title = Number.isFinite(x?.u) ? L(`u(k) = ${fmt(x.u, 1)} % (TRS-483, табл. 37)`, `u(k) = ${fmt(x.u, 1)}% (TRS-483, Table 37)`) : x?.kStatus === 'large' ? L('поле больше 10 см: поправка не применяется', 'field above 10 cm: no correction') : '';
+    const sc = tr.querySelector('[data-out="s"]');
+    if (sc) sc.title = starred ? L('* по установке коллиматора на глубине измерения; точнее — по FWHM', '* from the collimator setting at the measurement depth; the FWHM is more accurate') : '';
     set('corr', Number.isFinite(x?.corr) ? fmt(x.corr, 4) : '—');
-    set('of', x?.isRef && Number.isFinite(x?.of) ? fmt(1, 3) : err && !x.isRef ? err : num3(x?.of), err && !x?.isRef ? 'st-out small' : '');
+    set('of', x?.isRef && Number.isFinite(x?.of) ? num3(x.of) : err && !x.isRef ? err : num3(x?.of), err && !x?.isRef ? 'st-out small' : '');
     set('base', num3(cm?.base));
     set('dev', x?.isRef ? L('опорное', 'reference') : cm && Number.isFinite(cm.dev) ? `${dpct(cm.dev)} (±${cm.tol})` : '—', cm?.status === 'out' ? 'st-out' : '');
     tr.classList.toggle('st-out-row', cm?.status === 'out');
@@ -499,7 +549,12 @@ function render() {
 
 function measInput(j, c) {
   const det = detectorOf(j);
-  return { key: keyNow(), date: draft.mdate || $('#of_date')?.value || today(), staff: draft.staff, notes: draft.notes, detector: det.name, detectorType: det.type, r50: draft.r50, conditions: { ...draft.cond }, result: calcNow(j, c) };
+  const d483 = smallOn() && draft.small !== 'manual' ? detector483(draft.small) : null;
+  // камера из «Оборудования» — её подпись (с номером), если поправки выбраны для неё самой; иначе — детектор TRS-483
+  const ch = String(draft.detector).startsWith('ch:') ? j.chambers.find((x) => x.id === draft.detector.slice(3)) : null;
+  const same = ch && detectorForChamber(findChamber(ch.form?.ch_model)?.id)?.id === d483?.id;
+  const name = d483 && !same ? d483.name : det.name;
+  return { key: keyNow(), date: draft.mdate || $('#of_date')?.value || today(), staff: draft.staff, notes: draft.notes, detector: name, detectorType: d483?.type ?? det.type, r50: draft.r50, conditions: { ...draft.cond }, result: calcNow(j, c) };
 }
 
 function record() {
@@ -605,6 +660,13 @@ export function initOf() {
       return;
     }
     if (t.id === 'of_date') draft.mdate = t.value;
+    if (t.id === 'of_intof') {
+      draft.intOf = t.value;
+      persist();
+      const j = getJournal();
+      updateCalc(j, current(j));
+      return;
+    }
     if (t.id === 'of_r50') {
       draft.r50 = t.value;
       persist();
@@ -638,6 +700,19 @@ export function initOf() {
       render();
     } else if (t.id === 'of_detector') {
       draft.detector = t.value;
+      // камера из «Оборудования», которая есть в табл. 26/27 TRS-483, — подставить её поправки, если они ещё не выбраны
+      if (kind === 'photon' && !draft.small && t.value.startsWith('ch:')) {
+        const ch = getJournal().chambers.find((x) => x.id === t.value.slice(3));
+        const d = detectorForChamber(findChamber(ch?.form?.ch_model)?.id);
+        if (d) draft.small = d.id;
+      }
+      persist();
+      render();
+    } else if (t.id === 'of_small') {
+      draft.small = t.value;
+      // твердотельный детектор TRS-483 — тот же вид в поле «Детектор», если там не камера из «Оборудования»
+      const d = detector483(t.value);
+      if (d && d.type !== 'chamber' && !String(draft.detector).startsWith('ch:')) draft.detector = d.type;
       persist();
       render();
     } else if (t.name === 'of_ref') {

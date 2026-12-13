@@ -162,3 +162,62 @@ test('выходные факторы: английская версия без 
   assert.deepEqual(errors, []);
   await page.close();
 });
+
+test('малые поля фотонов по TRS-483 (0.89.0): детектор табл. 26, FWHM → S_clin и k, промежуточное поле, камера из «Оборудования», 15 МВ без таблицы', async () => {
+  const { page, errors } = await openPage(browser);
+  const j = JSON.parse(JSON.stringify(JOURNAL));
+  j.chambers = [{ id: 'k1', form: { ch_model: 'PTW31010', ch_serial: '5521' } }];
+  j.machines[0].beams.push({ id: 'b15', kind: 'photon', name: '15 МВ' });
+  await page.addInitScript((jj) => {
+    if (!sessionStorage.getItem('seeded')) {
+      localStorage.setItem('reference-dosimetry.journal.v1', JSON.stringify({ journal: jj, base: jj, fileName: 'журнал.json', dirty: false, savedAt: '', known: 0 }));
+      sessionStorage.setItem('seeded', '1');
+    }
+  }, j);
+  await page.goto(`${server.url}/index.html#photons/of`);
+  await page.waitForSelector('#of_small');
+  assert.equal(await page.locator('#of_small').inputValue(), '');
+  // камера из «Оборудования», которая есть в табл. 26, — её поправки подставляются
+  await page.selectOption('#of_detector', 'ch:k1');
+  assert.equal(await page.locator('#of_small').inputValue(), 'PTW31010');
+  await page.selectOption('#of_small', 'PTW60019');
+  assert.match(await page.locator('.of-small-note').innerText(), /табл\. 26 \(6 МВ\).*неэкранированные диоды и микроалмаз/);
+  assert.match(await page.locator('.of-rows thead').innerText(), /FWHM X[\s\S]*FWHM Y[\s\S]*Sclin, СМ\tk\tM/);
+
+  await fillRow(page, 0, 'm', '100');
+  await fillRow(page, 1, 'x', '1');
+  await fillRow(page, 1, 'y', '1');
+  await fillRow(page, 1, 'fa', '1,1');
+  await fillRow(page, 1, 'fb', '1,05');
+  await fillRow(page, 1, 'm', '60');
+  await fillRow(page, 2, 'x', '0,5');
+  await fillRow(page, 2, 'y', '0,5');
+  await fillRow(page, 2, 'm', '30');
+  assert.equal(await cell(page, 1, 's'), '1,07');
+  assert.equal(await cell(page, 1, 'k'), '0,986');
+  assert.equal(await cell(page, 1, 'of'), '0,592');
+  assert.equal(await cell(page, 2, 's'), '0,50*');
+  assert.equal(await cell(page, 2, 'k'), '0,962');
+  assert.equal(await cell(page, 2, 'of'), '0,289');
+  const msgs = await page.locator('#of-msgs').innerText();
+  assert.match(msgs, /Малые поля по TRS-483: PTW 60019/);
+  assert.match(msgs, /Полей меньше 3 см без FWHM: 1/);
+
+  // метод промежуточного поля: опорное — 3×3, Ω камеры 0,85
+  await page.click('button[data-of="add-row"]');
+  await fillRow(page, 3, 'x', '3');
+  await fillRow(page, 3, 'y', '3');
+  await fillRow(page, 3, 'm', '90');
+  await page.check('.of-rows tr[data-i="3"] input[name="of_ref"]');
+  assert.match(await page.locator('#of-msgs').innerText(), /метод промежуточного поля/);
+  await page.fill('#of_intof', '0,85');
+  assert.equal(await cell(page, 3, 'of'), '0,850');
+  // 1×1: 60/90 · 0,986/1,000 · 0,85 (у PTW 60019 k(3 см) = 1,000)
+  assert.equal(await cell(page, 1, 'of'), (((60 / 90) * 0.98587 * 0.85).toFixed(3)).replace('.', ','));
+
+  // 15 МВ — таблицы TRS-483 нет
+  await page.selectOption('#of_beam', 'b15');
+  assert.match(await page.locator('.of-small-note').innerText(), /15 МВ в TRS-483 таблицы нет/);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
