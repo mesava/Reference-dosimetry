@@ -1,0 +1,161 @@
+// Раздел «Система планирования» (0.92.0): пункт главного меню, карточка системы (алгоритмы, пучки), реестр тестов AAPM
+// MPPG 5.b, тест 5.1 с дозой на МЕ из калибровки журнала, тест 5.4 с областями (высокая доза, полутень, хвост), запись в
+// журнал, «не применимо», решение физика с основанием, английский интерфейс, меню на телефоне.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer, launch, openPage } from './helpers.js';
+
+let server;
+let browser;
+before(async () => {
+  server = await startServer();
+  browser = await launch();
+});
+after(async () => {
+  await browser?.close();
+  await server?.close();
+});
+
+const JOURNAL = {
+  app: 'reference-dosimetry', module: 'journal', version: 5, institution: '', department: '', staff: [{ id: 'st1', name: 'Иванов И. И.' }], chambers: [], electrometers: [],
+  machines: [
+    { id: 'm1', name: 'Versa HD', serial: '1', kind: 'linac', beams: [{ id: 'b6', kind: 'photon', name: '6 МВ' }, { id: 'b10', kind: 'photon', name: '10 МВ' }, { id: 'e6', kind: 'electron', name: '6 МэВ' }] },
+    { id: 'm2', name: 'Терагам', serial: '2', kind: 'cobalt', beams: [{ id: 'c1', kind: 'cobalt', name: '⁶⁰Co' }] },
+  ],
+  sessions: [
+    { id: 's1', machineId: 'm1', date: '2026-12-01', mode: 'cal', protocol: 'trs', beams: [{ beamId: 'b6', include: true, summary: { ok: true, DperMU: 0.6672, DmaxPerMU: 1.0004, at: 'dmax', ksRaw: 1.002, kpolRaw: 1 } }] },
+  ],
+  plateChecks: [], kvRecords: [], brachyRecords: [],
+};
+
+const seed = async (page, j = JOURNAL) => {
+  await page.addInitScript((jj) => {
+    if (!sessionStorage.getItem('seeded')) {
+      localStorage.setItem('reference-dosimetry.journal.v1', JSON.stringify({ journal: jj, base: jj, fileName: 'журнал.json', dirty: false, savedAt: '', known: 0 }));
+      sessionStorage.setItem('seeded', '1');
+    }
+  }, j);
+};
+const journalOf = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('reference-dosimetry.journal.v1')).journal);
+const norm = (xs) => xs.map((t) => t.replace(/\s+/g, ' ').trim());
+
+test('система планирования: карточка, реестр, 5.1 из калибровки, 5.4 по областям, «не применимо», решение физика', async () => {
+  const { page, errors } = await openPage(browser);
+  await seed(page);
+  await page.goto(`${server.url}/index.html#start`);
+  await page.click('.modules a[data-module="tps"]');
+  await page.waitForSelector('#tps-root .kv-pages');
+  assert.match(await page.title(), /Система планирования — проверка модели/);
+  assert.deepEqual(norm(await page.locator('#tps-root .kv-pages a').allInnerTexts()), ['Системы', 'Реестр тестов', 'Сравнение в точках']);
+
+  // система Monaco: XVMC по умолчанию, добавить Collapsed Cone, отметить пучки (⁶⁰Co в списке нет)
+  await page.click('button[data-tps-act="add"][data-product="monaco"]');
+  await page.waitForSelector('[data-tps-card]');
+  assert.equal(await page.locator('select[data-f="algo"]').first().inputValue(), 'xvmc');
+  assert.equal(await page.locator('input[data-tps-beam]').count(), 3, 'только фотоны и электроны ускорителя');
+  await page.fill('input[data-f="version"]', '6.1.4');
+  await page.locator('input[data-f="version"]').dispatchEvent('change');
+  await page.click('button[data-tps-act="alg-add"]');
+  await page.waitForFunction(() => document.querySelectorAll('select[data-f="algo"]').length === 2);
+  assert.equal(await page.locator('select[data-f="algo"]').nth(1).inputValue(), 'cc');
+  for (const id of ['b6', 'b10', 'e6']) {
+    await page.check(`input[data-tps-beam="${id}"]`);
+    await page.waitForFunction((x) => document.querySelector(`input[data-tps-beam="${x}"]`)?.checked, id);
+  }
+  let j = await journalOf(page);
+  assert.equal(j.tpsSystems.length, 1);
+  assert.equal(j.tpsSystems[0].version, '6.1.4');
+  assert.deepEqual(j.tpsSystems[0].beams, ['b6', 'b10', 'e6']);
+
+  // реестр XVMC: фотоны (16 тестов × 2 пучка) и электроны (4 × 1) — 36 ячеек, все не проведены
+  await page.click('button[data-tps-go]');
+  await page.waitForSelector('table.tps-reg');
+  assert.equal(await page.locator('table.tps-reg').count(), 2);
+  assert.match(await page.locator('.tps-counts').innerText(), /всего ячеек: 36/);
+
+  // 5.1 для 6 МВ: измерение — из калибровки 01.12.2026
+  await page.click('button[data-tps-cell="5.1"][data-beam="b6"]');
+  await page.waitForSelector('#tps_test');
+  assert.equal(await page.locator('#tps_test').inputValue(), '5.1');
+  assert.match(await page.locator('#tps-root').innerText(), /Последняя калибровка 01\.12\.2026 \(TRS-398\): z_ref 0,6672, d_max 1,0004 сГр\/МЕ/);
+  await page.click('button[data-tps-act="from-cal"]');
+  await page.fill('input[data-row="0"][data-f="calc"]', '0,6688');
+  await page.fill('input[data-row="1"][data-f="calc"]', '1,0021');
+  assert.equal(await page.locator('.tps-rows tr[data-i="0"] [data-out="dev"]').innerText(), '+0,24 %');
+  assert.match(await page.locator('.tps-result').innerText(), /в допуске/);
+  await page.click('button[data-tps-act="record"]');
+  await page.waitForSelector('text=Проверка 5.1 записана');
+  j = await journalOf(page);
+  assert.equal(j.tpsChecks.length, 1);
+  assert.equal(j.tpsChecks[0].summary.status, 'pass');
+  assert.equal(j.tpsChecks[0].rows[0].meas, 0.6672);
+
+  // 5.4: высокая доза вне 2 %, полутень и хвост в допуске → вне допуска; принять можно только с основанием
+  await page.selectOption('#tps_test', '5.4');
+  await page.waitForSelector('#tps_norm');
+  assert.equal(await page.locator('input[data-row="0"][data-f="calc"]').inputValue(), '', 'точки 5.1 не переносятся в 5.4');
+  await page.fill('#tps_norm', '100');
+  const rows = [['ось, 10 см', 'high1', '87,0', '85,0'], ['50 %, мм', 'pen', '-16,4', '-17,1'], ['хвост', 'tail', '2,9', '2,4']];
+  for (let i = 0; i < rows.length; i++) {
+    await page.fill(`input[data-row="${i}"][data-f="label"]`, rows[i][0]);
+    await page.selectOption(`select[data-row="${i}"][data-f="region"]`, rows[i][1]);
+    await page.fill(`input[data-row="${i}"][data-f="calc"]`, rows[i][2]);
+    await page.fill(`input[data-row="${i}"][data-f="meas"]`, rows[i][3]);
+  }
+  assert.equal(await page.locator('.tps-rows tr[data-i="0"] [data-out="dev"]').innerText(), '+2,35 %');
+  assert.equal(await page.locator('.tps-rows tr[data-i="1"] [data-out="dev"]').innerText(), '+0,70 мм');
+  assert.equal(await page.locator('.tps-rows tr[data-i="2"] [data-out="dev"]').innerText(), '+0,50 %', 'хвост — от дозы нормировки');
+  assert.match(await page.locator('.tps-result').innerText(), /вне допуска/);
+  await page.selectOption('#tps_verdict', 'accept');
+  await page.click('button[data-tps-act="record"]');
+  assert.match(await page.locator('#tps-status').innerText(), /опишите основание/);
+  assert.equal((await journalOf(page)).tpsChecks.length, 1, 'без основания не записано');
+  await page.fill('#tps_notes', 'точка в области градиента, модель принята');
+  await page.click('button[data-tps-act="record"]');
+  await page.waitForSelector('text=Проверка 5.4 записана');
+  j = await journalOf(page);
+  const c54 = j.tpsChecks.find((x) => x.test === '5.4');
+  assert.equal(c54.summary.status, 'out');
+  assert.equal(c54.verdict, 'accept');
+
+  // 5.1 введённое ранее возвращается при выборе теста
+  await page.selectOption('#tps_test', '5.1');
+  await page.waitForSelector('button[data-tps-act="from-cal"]');
+  assert.equal(await page.locator('input[data-row="0"][data-f="calc"]').inputValue(), '0,6688');
+
+  // 5.9 не применим
+  await page.selectOption('#tps_test', '5.9');
+  await page.click('button[data-tps-act="na"]');
+  await page.fill('#tps_na', 'динамического клина нет');
+  await page.click('button[data-tps-act="na-do"]');
+  await page.waitForSelector('text=Отмечен как неприменимый');
+
+  // реестр: 5.1 и 5.4 (принято физиком) — в допуске, 5.9 — н/п
+  await page.click('#tps-root .kv-pages a[data-goto="tps/registry"]');
+  await page.waitForSelector('table.tps-reg');
+  assert.match(await page.locator('button[data-tps-cell="5.1"][data-beam="b6"]').innerText(), /✓/);
+  assert.match(await page.locator('button[data-tps-cell="5.4"][data-beam="b6"]').innerText(), /✓/);
+  assert.equal(await page.locator('button[data-tps-cell="5.9"][data-beam="b6"]').innerText(), 'н/п');
+
+  // CC не считает электроны: в реестре одна таблица
+  const cc = j.tpsSystems[0].algorithms[1].id;
+  await page.selectOption('#tps_alg', cc);
+  await page.waitForFunction(() => document.querySelectorAll('table.tps-reg').length === 1);
+
+  // английский интерфейс
+  await page.click('#lang_en');
+  await page.waitForSelector('text=MPPG 5.b test registry');
+  assert.equal(await page.locator('.modules a[data-module="tps"]').innerText(), 'Planning system');
+  await page.click('#lang_ru');
+  assert.deepEqual(errors, []);
+});
+
+test('система планирования: меню на телефоне и пустой журнал', async () => {
+  const { page, errors } = await openPage(browser, { viewport: { width: 390, height: 844 }, mobile: true });
+  await page.goto(`${server.url}/index.html#start`);
+  await page.click('#menu-toggle');
+  await page.click('.modules a[data-module="tps"]');
+  await page.waitForSelector('#tps-root');
+  assert.match(await page.locator('#tps-root').innerText(), /Нужен ускоритель с пучками фотонов или электронов/);
+  assert.deepEqual(errors, []);
+});

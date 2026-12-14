@@ -2111,3 +2111,30 @@ table.kv-prot-sign tr.sig-cap td { padding: 1px 0 0; font-size: 10.5px; color: v
   .ar-prot table { font-size: 10px; }
   .ar-prot tr { break-inside: avoid; }
 }
+
+/* ---------- «Система планирования» (с 0.92.0): системы, реестр тестов MPPG 5.b, сравнение в точках ---------- */
+.tps .tps-h3 { margin: 14px 0 6px; font: 600 14px var(--font-display); }
+.tps .tps-card.retired { opacity: 0.75; }
+.tps .tps-mach { margin: 4px 0 8px; font-size: 13.5px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.tps .tps-mach > b { flex-basis: 100%; font-weight: 600; }
+.tps .tps-beam { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.tps .tps-beam small { color: var(--muted); }
+.tps table.factors input.tps-in, .tps table.factors select { width: 100%; min-width: 0; box-sizing: border-box; }
+.tps table.tps-algs input.num { max-width: 80px; }
+.tps table.tps-rows td:first-child { min-width: 160px; }
+.tps table.tps-rows input.num { max-width: 120px; }
+.tps table.tps-reg td:first-child { min-width: 240px; }
+.tps table.tps-reg .tps-tol { white-space: nowrap; color: var(--muted); }
+.tps .tps-cell { cursor: pointer; background: transparent; font: 500 12px var(--font-mono); white-space: nowrap; }
+.tps .tps-cell:hover { border-color: var(--accent); }
+.tps .tps-counts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0; }
+.tps .tps-test { margin: 10px 0 0; font-size: 13.5px; }
+.tps .tps-test .src, .tps .sub-hint .src { color: var(--muted); }
+.tps .tps-result { margin: 8px 0 0; }
+.tps .st-ok { color: var(--ok); }
+.tps .st-out { color: var(--err); }
+.tps table.tps-checks tr.current td { background: var(--accent-soft); }
+.tps .tps-acts { white-space: nowrap; }
+.tps .tps-na { margin-top: 8px; }
+.depth.tps .sc-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+.depth.tps .sc-layout > * { grid-column: 1; max-width: 1040px; }

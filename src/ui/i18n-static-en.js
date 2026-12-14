@@ -693,6 +693,7 @@ export const STATIC_EN = {
   "Для регулярной проверки выхода: показания только при V₁ и обычной полярности, поправки на полярность и рекомбинацию — из последней полной калибровки. Для референсной дозиметрии их измеряют каждый раз.": "For routine output checks: readings only at V₁ and normal polarity, with the polarity and recombination corrections from the last full calibration. For reference dosimetry they are measured every time.",
   "Оборудование": "Equipment",
   "Журнал и тренды": "Journal and trends",
+  "Система планирования": "Planning system",
   "Камера и электрометр": "Chamber and electrometer",
   "Режим": "Mode",
   "Калибровка": "Calibration",

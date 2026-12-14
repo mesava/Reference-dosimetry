@@ -27,6 +27,7 @@ import { kvChamberLabel } from './kv-tables.js';
 import { CERT_META_KEYS, certMetaOf, certOn, certStamp, normalizeCertEntry } from './chamber-certs.js';
 import { normalizeBrachyMachine, normalizeBrachyCert, hasBrachy, isWellModel, wellChamberLabel, brachyCertMissing } from './brachy-journal.js';
 import { pddKey, profileKeyWithSsd } from './scan-keys.js';
+import { normalizeTpsSystems, normalizeTpsChecks } from './tps-data.js';
 
 /** version — наибольший формат файла, который понимает эта версия калькулятора (2 — с аппаратами ⁶⁰Co, 3 — с рентгенотерапевтическими). */
 export const JOURNAL_TAG = { app: 'reference-dosimetry', module: 'journal', version: 5 };
@@ -338,6 +339,9 @@ export function normalizeJournal(obj) {
     .filter((x) => x && typeof x === 'object')
     .map((x) => withId({ ...x, rows: arr(x.rows).filter((r) => r && typeof r === 'object'), summary: { ...(x.summary || {}) }, conditions: { ...(x.conditions || {}) } }, 'of'))
     .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  // системы планирования и проверки их модели по AAPM MPPG 5.b (core/tps.js, с 0.92.0)
+  j.tpsSystems = normalizeTpsSystems(obj.tpsSystems);
+  j.tpsChecks = normalizeTpsChecks(obj.tpsChecks);
   // записи о ремонте и сервисе аппаратов (core/beam-status.js, с 0.90.0): что после них нужно — калибровка или проверка выхода
   j.services = arr(obj.services)
     .filter((x) => x && typeof x === 'object')

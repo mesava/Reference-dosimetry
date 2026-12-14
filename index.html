@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <meta name="theme-color" content="#0d6670">
-<link rel="stylesheet" href="src/ui/styles.css?v=0.91.3">
+<link rel="stylesheet" href="src/ui/styles.css?v=0.92.0">
 </head>
 <body>
 <header class="topbar">
@@ -28,6 +28,7 @@
       <a href="#equipment" id="tab-equipment" data-module="equipment" aria-controls="module-equipment">Оборудование</a>
       <a href="#photons" id="tab-dosimetry" data-module="dosimetry" aria-controls="module-photons">Дозиметрия</a>
       <a href="#jaffe" id="tab-prep" data-module="prep" aria-controls="module-jaffe">Инструменты</a>
+      <a href="#tps" id="tab-tps" data-module="tps" aria-controls="module-tps">Система планирования</a>
       <a href="#history" id="tab-history" data-module="history" aria-controls="module-history">Журнал и тренды</a>
     </nav>
     <div class="lang-switch" data-i18n-skip>
@@ -2734,6 +2735,13 @@
 </main>
 </div>
 
+<div class="module" id="module-tps" role="tabpanel" aria-labelledby="tab-tps" hidden>
+<main class="start plates depth tps">
+    <div id="tps-root" data-i18n-skip></div>
+    <p class="status-line" id="tps-status" role="status"></p>
+</main>
+</div>
+
 <div class="module" id="module-tools" role="tabpanel" aria-labelledby="tab-prep" hidden>
 <main class="layout">
   <form id="cc-sheet" class="sheet" autocomplete="off" novalidate>
@@ -4333,6 +4341,6 @@
   <div class="dlg-body" id="kv-din-body"></div>
 </dialog>
 
-<script type="module" src="src/ui/app.js?v=0.91.3"></script>
+<script type="module" src="src/ui/app.js?v=0.92.0"></script>
 </body>
 </html>

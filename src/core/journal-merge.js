@@ -116,6 +116,8 @@ const PART = {
   scanChecks: () => L('измерение PDD или профиля', 'PDD or profile measurement'),
   ofChecks: () => L('измерение выходных факторов', 'output factor measurement'),
   services: () => L('запись о ремонте', 'service record'),
+  tpsSystems: () => L('система планирования', 'planning system'),
+  tpsChecks: () => L('проверка модели СП', 'TPS model check'),
   policy: () => L('методика отделения', 'department policy'),
 };
 
@@ -124,7 +126,7 @@ function itemName(part, item) {
   if (!item) return '';
   if (part === 'chambers') return chamberText(item);
   if (part === 'electrometers') return electrometerText(item);
-  if (part === 'machines' || part === 'staff') return String(item.name || '');
+  if (part === 'machines' || part === 'staff' || part === 'tpsSystems') return String(item.name || '');
   return item.date ? String(item.date).split('-').reverse().join('.') : '';
 }
 

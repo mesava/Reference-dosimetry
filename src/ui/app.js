@@ -32,6 +32,7 @@ import { initPlates, renderPlatesPage, platesStatus, platesLastKind } from './pl
 import { initDepth, renderDepthPage, depthStatus } from './depth-dose-ui.js';
 import { initOf, renderOfPage, ofStatus } from './output-factors-ui.js';
 import { initBrachy, renderBrachy, brachyStatus, openBrachyRecord } from './brachy-ui.js';
+import { initTps, renderTps, tpsStatus } from './tps-ui.js';
 
 const TAB_KEY = 'reference-dosimetry.tab';
 // последний открытый подраздел вкладки в шапке («Дозиметрия», «Инструменты»)
@@ -63,12 +64,14 @@ const MODULES = {
   tools: { title: () => L('Инструменты — перекрёстная калибровка', 'Tools — cross-calibration'), file: 'crosscal', importData: importCrossCal, status: crossCalStatus, tab: 'prep' },
   edepth: { title: () => L('Инструменты — кривая дозы электронов', 'Tools — electron depth dose'), file: 'edepth', importData: importEdepth, status: edepthStatus, tab: 'prep' },
   uncertainty: { title: () => L('Инструменты — неопределённость поглощённой дозы', 'Tools — absorbed dose uncertainty'), file: 'uncertainty', importData: importUncTool, status: uncToolStatus, tab: 'prep' },
+  // «Система планирования» (с 0.92.0): листы «Системы» (#tps), «Реестр тестов» (#tps/registry), «Сравнение в точках» (#tps/points)
+  tps: { title: () => L('Система планирования — проверка модели', 'Planning system — model validation'), file: '-', importData: () => {}, status: (t) => tpsStatus(t), tab: 'tps', proto: false },
   // «Литература»: открывается из подвала и с «Начала»; вкладки в шапке у неё нет, местом работы не запоминается
   refs: { title: () => L('Литература', 'References'), file: '-', importData: () => {}, status: () => {}, tab: 'refs', transient: true, proto: false },
 };
 const tabOf = (name) => MODULES[name]?.tab ?? name;
 /** Подраздел по умолчанию для вкладки в шапке (если с ней ещё не работали). */
-const GROUP_DEFAULT = { start: 'start', equipment: 'equipment', dosimetry: 'photons', prep: 'jaffe', history: 'history' };
+const GROUP_DEFAULT = { start: 'start', equipment: 'equipment', dosimetry: 'photons', prep: 'jaffe', tps: 'tps', history: 'history' };
 /** Какой подраздел открыть по щелчку на вкладке в шапке: тот, с которым работали последним (с листом вкладки пучков). */
 function moduleForGroup(group) {
   const last = store.get(subKey(group));
@@ -114,7 +117,7 @@ function resolveRoute(raw) {
   // #brachy/log (лист «Журнал» до 0.79.0) — записи брахитерапии в «Журнале и трендах»
   if (head === 'brachy' && sub === 'log') return { module: 'history', owner: 'history', sheet: '', kind: '', route: 'history', brachyLog: true };
   // #kv/timer, #brachy/phantom — подраздел и его лист
-  return { module: head, owner: head, sheet: '', kind: '', route: head === 'kv' || head === 'brachy' ? r : head };
+  return { module: head, owner: head, sheet: '', kind: '', route: head === 'kv' || head === 'brachy' || head === 'tps' ? r : head };
 }
 
 let route = null;
@@ -229,6 +232,7 @@ function showModule(raw) {
   // kV-рентген: лист из адреса #kv/<лист> или тот, с которым работали
   if (name === 'kv') kvShown();
   if (name === 'brachy') renderBrachy(r.route.split('/')[1]);
+  if (name === 'tps') renderTps(r.route.split('/')[1]);
   if (r.brachyLog) {
     setHash('history');
     showBrachyInHistory();
@@ -527,6 +531,9 @@ function init() {
   initDepth();
   initOf();
   initBrachy();
+  initTps();
+  // ячейка реестра и «Реестр тестов» в карточке системы — переход на лист раздела
+  document.addEventListener('tpsgo', (e) => goTo(e.detail?.to ?? 'tps'));
   setUncSources({ co60: cobaltUncSource, photons: photonsUncSource, electrons: electronsUncSource, kv: kvUncSource });
   initTransfer();
   initPaste();
