@@ -113,6 +113,28 @@ test('сеанс: два пучка фотонов подряд записыва
   assert.match(await bar.innerText(), /энергия 2 из 2/);
   assert.match(await bar.innerText(), /✓ 10 МВ · [+−±]\d/);
   assert.equal(await page.locator('#module-photons .beam-sheets a[aria-current]').innerText(), 'Сеанс: все энергии · 1 из 2');
+  // 0.91.1: показания, условия и качество пучка 10 МВ в ячейках 6 МВ не остаются
+  const m1 = page.locator('#sheet .cells[data-series="rd_M1"] input').first();
+  assert.equal(await m1.inputValue(), '');
+  assert.equal(await page.inputValue('#env_T'), '');
+  assert.equal(await page.inputValue('#env_P'), '');
+  assert.equal(await page.inputValue('#qtrs_v20'), '');
+  // пока есть ошибки расчёта, записать нельзя: кнопка недоступна, причина — в полосе сеанса
+  assert.ok(await bar.locator('[data-ss=record]').isDisabled());
+  assert.match(await bar.locator('[data-ss-why]').innerText(), /Записать в журнал пока нельзя: [\s\S]*Не заполнено поле[\s\S]*кнопка записи станет доступной/);
+  // назад к записанной 10 МВ: во вкладку возвращено записанное измерение, дальше можно без перезаписи
+  await bar.locator('button', { hasText: '← 10 МВ' }).click();
+  await pause(600);
+  assert.equal(await page.inputValue('#meta_beam'), '10 МВ');
+  assert.equal(await m1.inputValue(), '12,346');
+  assert.equal(await page.inputValue('#env_T'), '21,4');
+  assert.equal(await page.inputValue('#qtrs_v20'), '39,16');
+  assert.ok(await bar.locator('[data-ss=record]').isEnabled());
+  assert.match(await bar.locator('[data-ss=record]').innerText(), /Записать заново и далее: 6 МВ/);
+  await bar.locator('button', { hasText: 'Далее без перезаписи: 6 МВ' }).click();
+  await pause(600);
+  assert.equal(await page.inputValue('#meta_beam'), '6 МВ');
+  assert.equal(await m1.inputValue(), '');
   // лист «Одна энергия» — тот же рабочий лист без полосы сеанса; «Сеанс» возвращает к ней
   await page.locator('#module-photons .beam-sheets a', { hasText: 'Одна энергия' }).click();
   await pause();

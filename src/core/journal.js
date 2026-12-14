@@ -1981,7 +1981,13 @@ export function recordTabBeam(j, { machineId, beamId, form, kind = 'photon', tod
   if (future) return { error: future };
   const result = K.compute(f);
   const summary = beamSummary(result, kind);
-  if (!summary.ok) return { error: L('Есть ошибки в расчёте (см. «Замечания»): исправьте их, затем запишите в журнал.', 'The calculation has errors (see Messages): fix them, then record to the journal.') };
+  if (!summary.ok) {
+    return {
+      error: L('Есть ошибки в расчёте (см. «Замечания»): исправьте их, затем запишите в журнал.', 'The calculation has errors (see Messages): fix them, then record to the journal.'),
+      // сами ошибки — для полосы сеанса: почему «Записать и далее» недоступна
+      errors: result.messages.filter((m) => m.level === 'error').map((m) => m.text),
+    };
+  }
   const t = tabEquipment(j, f, kind);
   const mode = fixedOf(f, kind) ? 'check' : 'cal';
   const protocol = f.protocol === 'tg51' ? 'tg51' : 'trs';
@@ -2039,11 +2045,24 @@ export function staleReadings(j, { machineId, beamId, form, prevDate, kind = 'ph
   const same = (key) => JSON.stringify(norm(form?.[key])) === JSON.stringify(norm(rec.beam.form?.[key]));
   // хотя бы одно показание есть, и все серии совпадают с записанными
   if (!series.some((key) => norm(form?.[key]).length) || !series.every(same)) return null;
+  return { date: prevDate, patch: blankReadings(kind) };
+}
+
+/**
+ * Пустые показания вкладки: серии основного измерения, полярности и рекомбинации, контрольные и после подстройки (у ⁶⁰Co —
+ * облучения для ошибки таймера), их МЕ, отметка «нужна подстройка», температура, давление и влажность. Настройки пучка,
+ * камера, электрометр, сотрудники и примечания не входят. Нужны при смене даты (staleReadings) и при переходе к
+ * следующей энергии сеанса (с 0.91.1): показания прошлого пучка не должны остаться в ячейках.
+ */
+export function blankReadings(kind = 'photon') {
+  const K = kindOf(kind);
+  const k = K.k;
+  const series = [k.M1, k.Mopp, k.M2, k.ctrl, k.recal, ...(K.timerKeys ?? [])].filter(Boolean);
   const blank = (key) => (Array.isArray(K.defaults[key]) ? K.defaults[key].map(() => '') : K.defaults[key] ?? '');
   const keys = [...series, k.T, k.P, k.H, k.recalNeeded].filter(Boolean);
   if (k.ctrl && `${k.ctrl.replace(/_M$/, '')}_mu` in K.defaults) keys.push(`${k.ctrl.replace(/_M$/, '')}_mu`);
   if (k.recal && `${k.recal.replace(/_M$/, '')}_mu` in K.defaults) keys.push(`${k.recal.replace(/_M$/, '')}_mu`);
-  return { date: prevDate, patch: Object.fromEntries(keys.map((key) => [key, blank(key)])) };
+  return Object.fromEntries(keys.map((key) => [key, blank(key)]));
 }
 
 /**

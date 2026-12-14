@@ -26,7 +26,8 @@ let plan = plans[kind];
 let lastKind = 'photon';
 // рабочие листы, открытые как лист «Сеанс» (app.js): полоса сеанса — только на них
 const onSheet = { photons: false, electrons: false };
-// мост к вкладкам (app.js): open(kind, machineId, beamId, { date, check }), record(kind) → true/false, bound(kind), go(адрес)
+// мост к вкладкам (app.js): open(kind, machineId, beamId, { date, check, session }), record(kind) → true/false, bound(kind),
+// blocked(kind) — почему измерение вкладки нельзя записать ('' — можно), fail(kind) — почему не записалось, go(адрес)
 let bridge = null;
 let statusEl = null;
 // последняя разметка полос: перерисовывать только при изменении (иначе щелчок попадает в уже заменённую кнопку)
@@ -171,12 +172,29 @@ function renderBars() {
     const prev = plan.index > 0 ? prog.items[plan.index - 1] : null;
     const chips = prog.items.map((it, i) => `<button type="button" class="chip ${it.done ? 'ok' : it.current ? '' : 'none'}${it.current ? ' current' : ''}" data-open="${i}" title="${esc(it.done ? L('записан в журнал', 'recorded to the journal') : L('не измерен', 'not measured'))}">${it.done ? '✓' : it.current ? '●' : '○'} ${esc(it.name)}${it.done && Number.isFinite(it.summary?.deviation) ? ` · ${esc(fmtSigned(it.summary.deviation, 2))} %` : ''}</button>`).join('');
     let actions;
+    let note = '';
     if (here && bound) {
-      actions = `${prev ? `<button type="button" data-open="${plan.index - 1}">← ${esc(prev.name)}</button>` : ''}<button type="button" class="primary" data-ss="record">${esc(next >= 0 ? L(`Записать и далее: ${nextName} →`, `Record and next: ${nextName} →`) : cur.done ? L('Записать заново и завершить', 'Record again and finish') : L('Записать и завершить', 'Record and finish'))}</button>${next >= 0 ? `<button type="button" data-open="${next}" title="${esc(L('Пучок остаётся в сеансе невыполненным', 'The beam stays in the session as not measured'))}">${esc(L('Пропустить', 'Skip'))}</button>` : ''}`;
+      // запись невозможна (ошибки расчёта, пример) — кнопка недоступна, причина видна в полосе (с 0.91.1; раньше щелчок
+      // молча не делал ничего: сообщение уходило в блок «Журнал»)
+      const why = bridge?.blocked?.(cur.kind) ?? '';
+      const fail = why ? '' : (bridge?.fail?.(cur.kind) ?? '');
+      // энергия уже в журнале — дальше можно идти без перезаписи; не записана — «Пропустить» (останется невыполненной)
+      const skip = next < 0 ? '' : cur.done
+        ? `<button type="button" data-open="${next}" title="${esc(L('Запись этой энергии в журнале остаётся прежней', 'The journal record of this energy stays as it is'))}">${esc(L(`Далее без перезаписи: ${nextName} →`, `Next without re-recording: ${nextName} →`))}</button>`
+        : `<button type="button" data-open="${next}" title="${esc(L('Пучок остаётся в сеансе невыполненным', 'The beam stays in the session as not measured'))}">${esc(L('Пропустить', 'Skip'))}</button>`;
+      actions = `${prev ? `<button type="button" data-open="${plan.index - 1}">← ${esc(prev.name)}</button>` : ''}<button type="button" class="primary" data-ss="record"${why ? ` disabled title="${esc(L('Сначала исправьте ошибки расчёта', 'Fix the calculation errors first'))}"` : ''}>${esc(next >= 0 ? cur.done ? L(`Записать заново и далее: ${nextName} →`, `Record again and next: ${nextName} →`) : L(`Записать и далее: ${nextName} →`, `Record and next: ${nextName} →`) : cur.done ? L('Записать заново и завершить', 'Record again and finish') : L('Записать и завершить', 'Record and finish'))}</button>${skip}`;
+      if (why) {
+        const way = next < 0 ? '' : cur.done
+          ? L(` Или «Далее без перезаписи» — в журнале останется прежняя запись ${cur.name}.`, ` Or “Next without re-recording”: the earlier record of ${cur.name} stays in the journal.`)
+          : L(` Или «Пропустить» — ${cur.name} останется в сеансе невыполненной.`, ` Or “Skip”: ${cur.name} stays in the session as not measured.`);
+        note = `<p class="jlink-st warn" data-ss-why>${esc(L(`Записать в журнал пока нельзя: ${why}`, `It cannot be recorded to the journal yet: ${why}`))} ${esc(L('Исправьте это на листе — кнопка записи станет доступной.', 'Fix it on the sheet and the record button becomes available.'))}${esc(way)}</p>`;
+      } else if (fail) {
+        note = `<p class="jlink-st warn" data-ss-why>${esc(fail)}</p>`;
+      }
     } else {
       actions = `<button type="button" class="primary" data-open="${plan.index}">${esc(L(`Открыть энергию сеанса: ${cur.name}`, `Open the session energy: ${cur.name}`))}</button>`;
     }
-    const note = here && !bound ? `<p class="jlink-st warn">${esc(L('В разделе 1 выбран другой пучок журнала или пучок не выбран: запись пойдёт не в сеанс.', 'Another journal beam (or none) is selected in section 1: the record will not go to the session.'))}</p>` : '';
+    if (here && !bound) note = `<p class="jlink-st warn">${esc(L('В разделе 1 выбран другой пучок журнала или пучок не выбран: запись пойдёт не в сеанс.', 'Another journal beam (or none) is selected in section 1: the record will not go to the session.'))}</p>`;
     const html = `<div class="session-head"><b>${esc(L('Сеанс', 'Session'))} · ${esc(prog.machine.name || '—')} · ${esc(fmtDate(plan.date))} · ${esc(modeText(plan.mode))} · ${esc(L(`энергия ${plan.index + 1} из ${prog.total}`, `energy ${plan.index + 1} of ${prog.total}`))}</b>
       <span class="actions">${actions}<a class="link-btn" href="#${module}/session/plan" data-goto="${module}/session/plan">${esc(L('План сеанса', 'Session plan'))}</a></span></div>
       <div class="session-chips">${chips}</div>${note}`;
@@ -206,14 +224,16 @@ function open(i) {
   persist();
   const prog = planProgress(j, plan);
   const it = prog.items[plan.index];
-  bridge?.open(it.kind, plan.machineId, it.beamId, { date: plan.date, check: plan.mode === 'check' });
+  bridge?.open(it.kind, plan.machineId, it.beamId, { date: plan.date, check: plan.mode === 'check', session: true });
   render();
 }
 
 function record() {
   const j = getJournal();
   const it = planProgress(j, plan).items[plan.index];
-  if (!it || !bridge?.record(it.kind)) return;
+  if (!it) return;
+  // не записано (ошибка или подтверждение неправдоподобного отклонения) — причина в полосе сеанса
+  if (!bridge?.record(it.kind)) return renderBars();
   const next = nextPending(getJournal(), plan);
   if (next >= 0) open(next);
   else {

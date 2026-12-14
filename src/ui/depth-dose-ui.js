@@ -40,6 +40,8 @@ let statusEl = null;
 let loaded = null;
 let measDate = '';
 let replacing = false;
+// блок «Ввести кривую таблицей» раскрыт пользователем: после принятой таблицы и записи кривой он снова раскрыт пустым
+let pasteOpen = false;
 
 const tolKey = () => {
   try {
@@ -408,7 +410,7 @@ function pasteHtml() {
     ? `<div class="field"><label for="sc_taxis">${esc(L('Ось профиля', 'Profile axis'))}</label><select id="sc_taxis" data-d="tableAxis">${opt('x', profileAxisText('x'), draft.tableAxis)}${opt('y', profileAxisText('y'), draft.tableAxis)}</select></div>
       <div class="field"><label for="sc_tdepth">${esc(L('Глубина профиля, см', 'Profile depth, cm'))}</label><input type="text" inputmode="decimal" id="sc_tdepth" data-d="tableDepth" value="${esc(draft.tableDepth)}"></div>`
     : '';
-  return `<details class="sc-paste"${!loaded && has(draft.tableText) ? ' open' : ''}><summary>${esc(L('Ввести кривую таблицей (из системы планирования, Excel или вручную)', 'Enter a curve as a table (from the TPS, Excel or by hand)'))}</summary>
+  return `<details class="sc-paste"${!loaded && (pasteOpen || has(draft.tableText)) ? ' open' : ''}><summary>${esc(L('Ввести кривую таблицей (из системы планирования, Excel или вручную)', 'Enter a curve as a table (from the TPS, Excel or by hand)'))}</summary>
     <div class="grid">
       <div class="field span-2"><label for="sc_table"${depthTip('table')}>${esc(prof ? L('Таблица: положение; значение', 'Table: position; value') : L('Таблица: глубина; значение', 'Table: depth; value'))}</label><textarea id="sc_table" data-d="tableText" rows="6" spellcheck="false" placeholder="${esc(prof ? '-60\t3,1\n-50\t48,2\n-45\t96,5\n…' : '0\t48,5\n5\t89,1\n10\t98,9\n15\t100\n…')}">${esc(draft.tableText)}</textarea></div>
       <div class="field"><label for="sc_tsrc">${esc(L('Откуда', 'Source'))}</label><input type="text" id="sc_tsrc" data-d="tableSrc" value="${esc(draft.tableSrc)}" placeholder="${esc(L('Eclipse, Monaco, сканер…', 'Eclipse, Monaco, scanner…'))}"></div>
@@ -1019,6 +1021,8 @@ function useParsed(parsed, name, { pasted = false, src = '' } = {}) {
   measDate = '';
   replacing = false;
   draft.quantity = '';
+  // принятая таблица уже в кривой: поле очищается для следующей (откуда, ось и глубина остаются)
+  if (pasted) draft.tableText = '';
   persist();
   render();
   if (pasted) {
@@ -1180,6 +1184,10 @@ export function initDepth() {
   statusEl = $('#depth-status');
   load();
   const root = $('#depth-root');
+  // toggle не всплывает — ловится на погружении
+  root?.addEventListener('toggle', (e) => {
+    if (e.target.matches?.('.sc-paste') && !loaded) pasteOpen = e.target.open;
+  }, true);
   root?.addEventListener('input', (e) => {
     const t = e.target;
     if (t.dataset.d) {

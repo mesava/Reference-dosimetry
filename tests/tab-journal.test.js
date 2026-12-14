@@ -1,7 +1,7 @@
 // Измерение во вкладке дозиметрии → журнал: подстановка пучка журнала во вкладку и запись результата.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { newJournal, normalizeJournal, tabBeamPatch, recordTabBeam, tabRecordOf, lastCalibration, saveBeamSettings, staleReadings, PH_BEAM_KEYS, PH_CHAMBER_KEYS, PH_ELECTROMETER_KEYS } from '../src/core/journal.js';
+import { newJournal, normalizeJournal, tabBeamPatch, recordTabBeam, tabRecordOf, lastCalibration, saveBeamSettings, staleReadings, blankReadings, PH_BEAM_KEYS, PH_CHAMBER_KEYS, PH_ELECTROMETER_KEYS } from '../src/core/journal.js';
 import { SAMPLE_FORM } from '../src/core/sample.js';
 
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => k in o).map((k) => [k, o[k]]));
@@ -81,6 +81,8 @@ test('Запись в журнал: без даты, с ошибками или 
   const j = journal();
   assert.match(recordTabBeam(j, { machineId: 'm1', beamId: 'b6', form: tab({ meta_date: '' }), kind: 'photon' }).error, /дату/);
   assert.match(recordTabBeam(j, { machineId: 'm1', beamId: 'b6', form: tab({ rd_M1: ['', '', ''] }), kind: 'photon' }).error, /ошибки/);
+  // сами ошибки расчёта — для полосы сеанса (0.91.1)
+  assert.ok(recordTabBeam(j, { machineId: 'm1', beamId: 'b6', form: tab({ qtrs_v20: '' }), kind: 'photon' }).errors.some((t) => /Не заполнено поле/.test(t)));
   assert.match(recordTabBeam(j, { machineId: 'm1', beamId: 'b6', form: tab(), kind: 'electron' }).error, /другого вида/);
   assert.match(recordTabBeam(j, { machineId: 'm1', beamId: 'nope', form: tab(), kind: 'photon' }).error, /не найден/);
 });
@@ -121,4 +123,17 @@ test('Смена даты во вкладке: показания записи �
   assert.equal(staleReadings(j, { machineId: 'm1', beamId: 'b6', form: empty, prevDate: '2026-10-19', kind: 'photon' }), null);
   // другой пучок той же даты — своя запись
   assert.equal(staleReadings(j, { machineId: 'm1', beamId: 'b10', form: moved, prevDate: '2026-10-19', kind: 'photon' }), null);
+});
+
+test('Следующая энергия сеанса (0.91.1): пустые показания, T, P и влажность; настройки пучка и камера не входят', () => {
+  for (const kind of ['photon', 'electron', 'cobalt']) {
+    const p = blankReadings(kind);
+    const keys = Object.keys(p);
+    assert.ok(keys.length >= 8, kind);
+    for (const [k, v] of Object.entries(p)) assert.ok(Array.isArray(v) ? v.every((x) => x === '') : typeof v === 'string', `${kind} ${k}`);
+  }
+  const p = blankReadings('photon');
+  for (const k of ['rd_M1', 'rd_Mopp', 'rd_M2', 'ctrl_M', 'recal_M', 'env_T', 'env_P', 'env_H', 'recal_needed']) assert.ok(k in p, k);
+  for (const k of ['meta_date', 'meta_staff', 'meta_notes', 'ch_ndw', 'rd_V1', 'dd_nominal', 'el_kelec']) assert.ok(!(k in p), k);
+  assert.ok('e_M1' in blankReadings('electron') && 'e_env_P' in blankReadings('electron'));
 });

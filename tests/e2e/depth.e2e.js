@@ -301,6 +301,10 @@ test('условия вручную и кривая таблицей (0.88.1): �
   await page.click('button[data-dd="base"]');
   await page.waitForFunction(() => document.querySelectorAll('.sc-bases tbody tr').length === 2);
   assert.match(await page.locator('.sc-bases').innerText(), /РИП 100 см, поле 10×10 см/);
+  // 0.91.1: принятая таблица в поле не остаётся — оно пустое для следующей кривой, «Откуда» сохраняется
+  if (!(await page.locator('.sc-paste[open]').count())) await page.click('.sc-paste summary');
+  assert.equal(await page.inputValue('#sc_table'), '');
+  assert.equal(await page.inputValue('#sc_tsrc'), 'Eclipse');
 
   // профиль таблицей: ось и глубина — в форме, поле — в условиях
   await page.click('input[name="sc_mode"][value="profile"]');

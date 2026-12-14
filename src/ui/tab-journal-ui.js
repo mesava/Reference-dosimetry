@@ -3,7 +3,7 @@
 // журнал». Измерение идёт во вкладке со всеми поправками; в журнал попадает форма вкладки и итог (core/journal.js:
 // recordTabBeam). Пучки одного аппарата за день в одном режиме — одна запись журнала.
 import { L } from '../core/i18n.js';
-import { beamKind, machineOf, tabBeamPatch, recordTabBeam, tabRecordOf, tabSessionOf, tabWork, calibrationChecks, tabEquipment, tabDate, lastCalibration, chamberText, electrometerText, chamberOf, electrometerOf, saveBeamSettings, staleReadings, SESSION_DEFAULTS, CAL_GEO_KEYS, calGeoText, sameCalGeo, lastPhotonQuality } from '../core/journal.js';
+import { beamKind, machineOf, tabBeamPatch, recordTabBeam, tabRecordOf, tabSessionOf, tabWork, calibrationChecks, tabEquipment, tabDate, lastCalibration, chamberText, electrometerText, chamberOf, electrometerOf, saveBeamSettings, staleReadings, blankReadings, SESSION_DEFAULTS, CAL_GEO_KEYS, calGeoText, sameCalGeo, lastPhotonQuality } from '../core/journal.js';
 import { IMPLAUSIBLE_DEVIATION } from '../core/common.js';
 import { newCheck, withTabChecks, CHECK_REF } from '../core/journal-check.js';
 import { $, esc, richText, currentProtocol, fmt, fmtSigned, today } from './common.js';
@@ -34,6 +34,8 @@ function makeTabJournal(cfg) {
   let note = '';
   // запись с неправдоподобным отклонением ждёт подтверждения: ключ — пучок, дата, режим и отклонение
   let armed = '';
+  // почему последняя попытка записи не удалась ('' — удалась или не было): для полосы сеанса
+  let failText = '';
   // проверки второй камерой пучка журнала: { beamId, list } — черновик, записывается вместе с измерением
   let checks = { beamId: '', list: [] };
   let lastCheck = '';
@@ -354,10 +356,11 @@ function makeTabJournal(cfg) {
     const dev = dry.error ? NaN : dry.session.beams.find((x) => x.beamId === b.id)?.summary?.deviation;
     if (Math.abs(dev) > IMPLAUSIBLE_DEVIATION && armed !== armKey(b, form, dev)) {
       armed = armKey(b, form, dev);
-      cfg.status(L(
+      failText = L(
         `Не записано: отклонение от номинала ${fmtSigned(dev, 1)} % — больше ${IMPLAUSIBLE_DEVIATION} %. Проверьте число МЕ, глубину номинала, камеру и N_D,w; если всё верно, нажмите кнопку записи ещё раз.`,
         `Not recorded: the deviation from the nominal is ${fmtSigned(dev, 1)}%, above ${IMPLAUSIBLE_DEVIATION}%. Check the number of MU, the depth of the nominal, the chamber and N_D,w; if everything is correct, click the record button again.`,
-      ));
+      );
+      cfg.status(failText);
       lastRec = '';
       render();
       return false;
@@ -373,9 +376,11 @@ function makeTabJournal(cfg) {
       return chk.journal;
     }, 'tab-journal');
     if (res.error) {
+      failText = res.error;
       cfg.status(res.error);
       return false;
     }
+    failText = '';
     const chkText = chk?.checks.length
       ? L(` Проверок второй камерой: ${chk.checks.length}${chk.skipped ? `, с ошибками не записано: ${chk.skipped}` : ''}.`, ` Second-chamber checks: ${chk.checks.length}${chk.skipped ? `; not recorded because of errors: ${chk.skipped}` : ''}.`)
       : chk?.skipped
@@ -511,6 +516,8 @@ function makeTabJournal(cfg) {
     document.addEventListener('moduleupdate', (e) => {
       const root = e.detail?.root;
       if (!root || root.id !== `module-${cfg.module}`) return;
+      // форма изменилась — прежняя причина неудачной записи больше не верна
+      failText = '';
       // включили «Проверку выхода» у пучка журнала — k_pol, k_s и качество из последней калибровки
       const fixed = !!cfg.read()[FIXED[cfg.kind]];
       if (lastFixed === false && fixed) {
@@ -546,18 +553,53 @@ function makeTabJournal(cfg) {
    * Выбрать пучок журнала из сеанса (ui/session-ui.js): сначала дата и режим сеанса («Проверка выхода» — check), затем
    * настройки пучка, камера и электрометр — как при выборе в разделе 1.
    */
-  function select(machineId, beamId, { date = '', check = false } = {}) {
+  function select(machineId, beamId, { date = '', check = false, session = false } = {}) {
     bind = { machineId, beamId };
     persist();
     note = '';
+    failText = '';
     const extra = { [DATE[cfg.kind]]: date, [FIXED[cfg.kind]]: check };
     const cleared = undemo(extra);
     if (!cleared) cfg.patch(extra);
     lastFixed = check;
     apply(null, cleared);
+    if (session) sessionReadings();
   }
 
-  return { init, render, select, record, bound: () => ({ ...bind }) };
+  /**
+   * Энергия сеанса открыта на листе (с 0.91.1): показания прошлой энергии в ячейках не остаются. Энергия уже записана
+   * в журнал за эту дату и режим — во вкладку возвращается записанное измерение (показания, условия, качество пучка);
+   * не записана — показания, температура и давление очищаются (blankReadings), качество пучка при калибровке уже очищено.
+   */
+  function sessionReadings() {
+    const j = getJournal();
+    const { m, b } = current(j);
+    if (!b) return;
+    const now = cfg.read();
+    const rec = tabRecordOf(j, { machineId: m.id, beamId: b.id, form: now, kind: cfg.kind });
+    const want = rec?.beam.form ? { ...rec.beam.form, [DATE[cfg.kind]]: now[DATE[cfg.kind]], [FIXED[cfg.kind]]: now[FIXED[cfg.kind]] } : blankReadings(cfg.kind);
+    const same = (a, c) => JSON.stringify(a ?? '') === JSON.stringify(c ?? '');
+    const patch = Object.fromEntries(Object.entries(want).filter(([key, v]) => !same(v, now[key])));
+    if (Object.keys(patch).length) cfg.patch(patch);
+    lastDate = String(cfg.read()[DATE[cfg.kind]] || '');
+    cfg.status(rec
+      ? L(`Энергия сеанса «${b.name}» уже записана в журнал за ${fmtDate(rec.session.date)}: во вкладку возвращено записанное измерение. Его можно исправить и записать заново или перейти дальше.`, `The session energy "${b.name}" is already recorded to the journal for ${fmtDate(rec.session.date)}: the recorded measurement is back in the tab. Correct and record it again, or go on.`)
+      : L(`Энергия сеанса «${b.name}»: настройки пучка и камера — из журнала; показания, температура и давление прошлой энергии очищены — введите их для этой.`, `Session energy "${b.name}": the beam settings and chamber come from the journal; the readings, temperature and pressure of the previous energy have been cleared: enter them for this one.`));
+    render();
+  }
+
+  /** Почему измерение вкладки сейчас нельзя записать в журнал ('' — можно): для полосы сеанса. */
+  function blocked() {
+    const j = getJournal();
+    const { m, b } = current(j);
+    if (!b) return '';
+    if (cfg.demo?.()) return L('открыт демонстрационный пример.', 'a demonstration example is open.');
+    const dry = recordTabBeam(j, { machineId: m.id, beamId: b.id, form: cfg.read(), kind: cfg.kind, today: today() });
+    if (!dry.error) return '';
+    return dry.errors?.length ? dry.errors.slice(0, 3).join(' ') + (dry.errors.length > 3 ? L(` И ещё ${dry.errors.length - 3} — в «Замечаниях».`, ` And ${dry.errors.length - 3} more in Messages.`) : '') : dry.error;
+  }
+
+  return { init, render, select, record, blocked, fail: () => failText, bound: () => ({ ...bind }) };
 }
 
 /** Подключить пучок журнала ко вкладкам дозиметрии; возвращает { photon, electron, cobalt } — выбор пучка и запись. */

@@ -517,6 +517,8 @@ function init() {
     },
     record: (kind) => tabJournals[kind]?.record() ?? false,
     bound: (kind) => tabJournals[kind]?.bound() ?? null,
+    blocked: (kind) => tabJournals[kind]?.blocked() ?? '',
+    fail: (kind) => tabJournals[kind]?.fail() ?? '',
     go: (name) => goTo(name),
   });
   initPlates();
