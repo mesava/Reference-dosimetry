@@ -4,7 +4,7 @@
 // С 0.79.0 — и брахитерапия (brachy-log-ui.js): записи и контрольные карты по афтерлоадеру или камере.
 import { L } from '../core/i18n.js';
 import { trendSeries, machineOf, equipmentDue, equipmentNoDue, dayNumber, beamKind, moveSession } from '../core/journal.js';
-import { $, esc, fmt, fmtSigned, today, makeStatus, armButton, notifyUpdate, richText, downloadText, copyText, printToPdf } from './common.js';
+import { $, esc, fmt, fmtSigned, today, makeStatus, armButton, notifyUpdate, richText, downloadText, copyText, printToPdf, pinSignaturesForPrint } from './common.js';
 import { sessionReportText } from './journal-report.js';
 import { scatterChart, legendSwatch } from './chart.js';
 import { getJournal, updateJournal, onJournal } from './journal-store.js';
@@ -26,6 +26,7 @@ import { sourceMessages } from '../core/check-source.js';
 import { qualitySeries, qualityMessages, qualityParamText, QUALITY_TOLS, QUALITY_TOL_DEFAULT } from '../core/journal-quality.js';
 import { statusMessages } from '../core/beam-status.js';
 import { initBeamStatus, renderBeamStatus } from './beam-status-ui.js';
+import { initAnnualReport, renderAnnualPicker, annualReportView } from './annual-report-ui.js';
 
 const ROOT = () => $('#module-history');
 let setStatus = () => {};
@@ -567,6 +568,21 @@ function renderReport() {
   if (!box) return;
   const j = getJournal();
   const s = j.sessions.find((x) => x.id === reportId);
+  if (reportId.startsWith('annual|')) {
+    // годовой отчёт по аппарату (с 0.91.0): annual|аппарат|с|по
+    const [, mId, from, to] = reportId.split('|');
+    const v = annualReportView(j, mId, from, to, qualityTolKey);
+    if (v.error) {
+      box.hidden = true;
+      box.innerHTML = '';
+      return;
+    }
+    box.hidden = false;
+    box.innerHTML = `<header><h2>${esc(v.title)}</h2></header>
+      <div class="kv-prot ar-prot">${v.html}</div>
+      <div class="actions no-print"><button type="button" data-rep="pdf">${esc(L('Сохранить в PDF', 'Save as PDF'))}</button><button type="button" data-rep="close">${esc(L('Закрыть', 'Close'))}</button></div>`;
+    return;
+  }
   const kv = s ? null : (j.kvRecords ?? []).find((x) => x.id === reportId && x.file);
   if (kv) {
     // протокол измерений записи kV — как на листе «Сводка и протокол», по вкладке из записи
@@ -676,6 +692,7 @@ function render() {
   showSections('beam');
   const series = seriesOf(j);
   renderBeamStatus(j, machineId);
+  renderAnnualPicker(j, machineId);
   renderChart(series);
   renderControl(j, series);
   renderSourceChecks();
@@ -698,6 +715,7 @@ export function initHistory() {
   initImport({ machineId: () => machineId, status: (t) => setStatus(t) });
   initSourceChecks({ status: (t) => setStatus(t), budget: (u, note) => bridge.toBudget(u, note) });
   initBeamStatus({ machineId: () => machineId, tolKey: () => qualityTolKey, status: (t) => setStatus(t), render: () => render() });
+  initAnnualReport({ machineId: () => machineId, show: (id) => showReport(id), status: (t) => setStatus(t) });
   render();
   $('#hs_beam').addEventListener('change', (e) => {
     spcBeamId = e.target.value;
@@ -751,8 +769,9 @@ export function initHistory() {
     const b = e.target.closest('[data-rep]');
     if (!b) return;
     const j = getJournal();
+    const annual = reportId.startsWith('annual|');
     const s = j.sessions.find((x) => x.id === reportId) ?? (j.kvRecords ?? []).find((x) => x.id === reportId);
-    if (b.dataset.rep === 'close' || !s) {
+    if (b.dataset.rep === 'close' || (!s && !annual)) {
       reportId = '';
       renderReport();
       return;
@@ -766,6 +785,17 @@ export function initHistory() {
         window.removeEventListener('afterprint', off);
       };
       window.addEventListener('afterprint', off);
+      if (annual) {
+        const [, mId, from, to] = reportId.split('|');
+        const unpin = pinSignaturesForPrint($('#hs-report'), $('#hs-report .prot-end'), { lead: $('#hs-report h2') });
+        const done = () => {
+          unpin?.();
+          window.removeEventListener('afterprint', done);
+        };
+        window.addEventListener('afterprint', done);
+        printToPdf(annualReportView(j, mId, from, to, qualityTolKey).fileTitle, setStatus);
+        return;
+      }
       printToPdf([L('Протокол', 'Report'), ...(s.file ? ['kV'] : []), machineOf(j, s.machineId)?.name, s.date].filter(Boolean).join('_'), setStatus);
     }
   });

@@ -100,3 +100,36 @@ test('состояние пучков по-английски', async () => {
   assert.match(await page.locator('#hs-sv summary').innerText(), /Machine service and repairs/);
   assert.deepEqual(errors, []);
 });
+
+test('годовой отчёт по аппарату: период, сводка, калибровки, заключение, подписи (0.91.0)', async () => {
+  const { page, errors } = await openPage(browser);
+  await seed(page);
+  await page.goto(`${server.url}/index.html#history`);
+  await page.waitForSelector('#hs-st-table .bs-card');
+  await page.locator('#hs-ar summary').click();
+  // по умолчанию — текущий год; свой период — поля «с» и «по»
+  assert.equal(await page.locator('#hs_ar_period').inputValue(), iso(0).slice(0, 4));
+  assert.equal(await page.locator('#hs-ar-from-f').isHidden(), true);
+  await page.selectOption('#hs_ar_period', 'custom');
+  await page.fill('#hs_ar_from', iso(0));
+  await page.fill('#hs_ar_to', iso(30));
+  await page.click('#hs-ar-make');
+  assert.match(await page.locator('#hs-ar-err').innerText(), /конец периода раньше начала/);
+  await page.fill('#hs_ar_from', iso(365));
+  await page.fill('#hs_ar_to', iso(0));
+  await page.click('#hs-ar-make');
+  await page.waitForSelector('#hs-report .ar-prot');
+  assert.match(await page.locator('#hs-report h2').innerText(), /Линак-1/);
+  const rep = page.locator('#hs-report .ar-prot');
+  // сводка: три пучка, у 6 МВ одно измерение за порогом и отметка на конец периода
+  const row6 = rep.locator('table').nth(1).locator('tbody tr', { hasText: '6 МВ' });
+  assert.match(await row6.innerText(), /нужна калибровка/);
+  assert.equal(await rep.locator('table').nth(1).locator('tbody tr').count(), 3);
+  assert.match(await rep.innerText(), /Калибровок пучков в воде за период: 3, из них внеплановых: 0\. Измерений выхода: 6, за порогом методики: 1\./);
+  assert.match(await rep.innerText(), /На конец периода нужна внеплановая калибровка: 6 МВ\./);
+  assert.match(await rep.innerText(), /Отчёт составил/);
+  assert.equal(await page.locator('#hs-report [data-rep="pdf"]').count(), 1);
+  await page.click('#hs-report [data-rep="close"]');
+  assert.equal(await page.locator('#hs-report').isHidden(), true);
+  assert.deepEqual(errors, []);
+});

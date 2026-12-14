@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <meta name="theme-color" content="#0d6670">
-<link rel="stylesheet" href="src/ui/styles.css?v=0.90.0">
+<link rel="stylesheet" href="src/ui/styles.css?v=0.91.0">
 </head>
 <body>
 <header class="topbar">
@@ -3998,6 +3998,17 @@
       <header><span class="step-no">2</span><h2 id="hs-st-h">Состояние пучков</h2>
         <p class="hint">Путь от относительной дозиметрии к абсолютной у каждого пучка аппарата: дозиметр, качество пучка, калибровка в воде, проверка выхода, PDD и профили, выходные факторы — дата и результат последнего измерения и срок следующего по методике отделения. «Нужна внеплановая калибровка» — если после последней калибровки выход вышел за порог отделения, был ремонт, влияющий на дозу, качество пучка вышло за допуск или изменилась дозиметрическая система (AAPM MPPG 8.b, табл. 4, разд. 8.8, 9; TRS-398 Rev.1, разд. 4.3, 4.4.2). Наведите на название звена — что в нём и откуда срок.</p></header>
       <div id="hs-st-table" data-i18n-skip></div>
+      <details class="jsb-more" id="hs-ar">
+        <summary>Годовой отчёт по аппарату</summary>
+        <p class="sub-hint">Сводка журнала за год или свой период — для печати, подписи и годового обзора программы контроля качества: калибровки пучков (плановые и внеплановые с причинами), измерения выхода и их разброс, выход за порогом и перерывы больше срока методики, сигналы контрольных карт, качество пучка, PDD, профили и выходные факторы, дозиметры, ремонт аппарата, состояние на конец периода. Отчёт появится внизу страницы, «Сохранить в PDF» — со строками подписей.</p>
+        <div class="grid">
+          <div class="field"><label for="hs_ar_period">Период</label><select id="hs_ar_period" data-i18n-skip></select></div>
+          <div class="field" id="hs-ar-from-f" hidden><label for="hs_ar_from">С</label><input type="date" id="hs_ar_from"></div>
+          <div class="field" id="hs-ar-to-f" hidden><label for="hs_ar_to">По</label><input type="date" id="hs_ar_to"></div>
+        </div>
+        <p class="sub-hint st-out" id="hs-ar-err" hidden data-i18n-skip></p>
+        <div class="actions"><button type="button" class="primary" id="hs-ar-make">Сформировать отчёт</button></div>
+      </details>
       <details class="jsb-more" id="hs-sv">
         <summary id="hs-sv-sum">Ремонт и сервис аппарата</summary>
         <p class="sub-hint">Ремонт, техническое обслуживание или обновление, после которых нужно проверить пучки (AAPM MPPG 8.b, разд. 8.8). Если ремонт влияет на дозу (замена мониторной камеры, перестройка энергии, подстройка выхода), после него нужна калибровка пучков: до записи калибровки у них отметка «нужна внеплановая калибровка». После другого ремонта обычно хватает проверки выхода.</p>
@@ -4322,6 +4333,6 @@
   <div class="dlg-body" id="kv-din-body"></div>
 </dialog>
 
-<script type="module" src="src/ui/app.js?v=0.90.0"></script>
+<script type="module" src="src/ui/app.js?v=0.91.0"></script>
 </body>
 </html>
