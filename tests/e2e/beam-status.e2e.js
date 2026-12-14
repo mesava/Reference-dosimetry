@@ -85,6 +85,26 @@ test('состояние пучков: карточки, причина, рем�
   assert.deepEqual(errors, []);
 });
 
+test('состояние пучков по виду пучков: переключатель «Пучки» раздела 1, другие пучки строкой (0.91.3)', async () => {
+  const { page, errors } = await openPage(browser);
+  await seed(page);
+  await page.goto(`${server.url}/index.html#history`);
+  await page.waitForSelector('#hs-st-table .bs-card');
+  // фотоны: карточки только фотонов, у электронов отметок нет
+  assert.deepEqual(await page.locator('#hs-st-table .bs-name').allInnerTexts(), ['6 МВ', '10 МВ']);
+  assert.match(await page.locator('#hs-st-table .bs-other').innerText(), /Показаны пучки вида «Фотоны».*У пучков других видов отметок нет/);
+  assert.match(await page.locator('#hs-messages').innerText(), /6 МВ: проверка выхода/);
+  // электроны: карточка 9 МэВ; 6 МВ — в строке о других пучках и одной строкой в «Замечаниях»
+  await page.locator('label:has(#hs_kind_electron)').click();
+  await page.waitForFunction(() => document.querySelectorAll('#hs-st-table .bs-card').length === 1);
+  assert.deepEqual(await page.locator('#hs-st-table .bs-name').allInnerTexts(), ['9 МэВ']);
+  assert.match(await page.locator('#hs-st-table .bs-other-list').innerText(), /Фотоны: нужна внеплановая калибровка — 6 МВ/);
+  const msgs = await page.locator('#hs-messages').innerText();
+  assert.doesNotMatch(msgs, /6 МВ: проверка выхода/);
+  assert.match(msgs, /Другие пучки аппарата\s+Фотоны: нужна внеплановая калибровка — 6 МВ\. Переключатель «Пучки» — в разделе 1\./i);
+  assert.deepEqual(errors, []);
+});
+
 test('состояние пучков по-английски', async () => {
   const { page, errors } = await openPage(browser, { locale: 'en-US' });
   await seed(page);

@@ -4,7 +4,7 @@
 import { L, refText } from '../core/i18n.js';
 import { machineOf } from '../core/journal.js';
 import {
-  machineStatus, policyOf, setPolicy, policyFieldError, POLICY_DEFAULTS, POLICY_KEYS, POLICY_REFS,
+  machineStatus, otherKindsStatus, policyOf, setPolicy, policyFieldError, POLICY_DEFAULTS, POLICY_KEYS, POLICY_REFS,
   SERVICE_KINDS, SERVICE_NEEDS, serviceNeedsText, servicesOf, recordService, removeService,
 } from '../core/beam-status.js';
 import { $, esc, today, armButton } from './common.js';
@@ -81,11 +81,38 @@ function cardHtml(st) {
   return `<article class="bs-card${st.recal ? ' bs-recal' : ''}"><header><h3 class="bs-name">${esc(st.beam.name)}</h3>${verdictHtml(st)}</header>${rows}${reasons}</article>`;
 }
 
-function renderTable(j, machineId) {
-  const list = machineStatus(j, machineId, { today: today(), tolKey: getTolKey() });
+/** Вид пучков словами (переключатель «Пучки» раздела 1). */
+export const kindText = (k) => ({ photon: () => L('Фотоны', 'Photons'), electron: () => L('Электроны', 'Electrons'), cobalt: () => '⁶⁰Co' })[k]?.() ?? k;
+
+/** Строки о пучках других видов, которым нужно внимание: «Фотоны: нужна внеплановая калибровка — 6 MV, 10 MV». */
+export function otherKindsLines(groups, { overdue = true } = {}) {
+  return groups.map((g) => {
+    const parts = [];
+    if (g.recal.length) parts.push(L(`нужна внеплановая калибровка — ${g.recal.join(', ')}`, `unscheduled calibration needed: ${g.recal.join(', ')}`));
+    if (g.verify.length) parts.push(L(`проверить — ${g.verify.join(', ')}`, `to check: ${g.verify.join(', ')}`));
+    if (overdue && g.overdue.length) parts.push(L(`срок измерения прошёл — ${g.overdue.join(', ')}`, `measurement overdue: ${g.overdue.join(', ')}`));
+    return parts.length ? { kind: g.kind, recal: g.recal.length > 0, text: `${kindText(g.kind)}: ${parts.join('; ')}` } : null;
+  }).filter(Boolean);
+}
+
+/**
+ * Карточки пучков вида kind (с 0.91.3 — как остальные разделы, по переключателю «Пучки» раздела 1; без kind — все);
+ * под ними — строка о пучках других видов аппарата, которым нужно внимание.
+ */
+function renderTable(j, machineId, kind) {
+  const opts = { today: today(), tolKey: getTolKey() };
+  const all = machineStatus(j, machineId, opts);
+  const kinds = new Set(all.map((st) => st.kind));
+  const list = kind && kinds.size > 1 ? all.filter((st) => st.kind === kind) : all;
   const box = $('#hs-st-table');
+  let other = '';
+  if (kind && kinds.size > 1) {
+    const lines = otherKindsLines(otherKindsStatus(j, machineId, kind, opts));
+    const shown = L(`Показаны пучки вида «${kindText(kind)}» — переключатель «Пучки» в разделе 1.`, `Showing ${kindText(kind).toLowerCase()} beams: the Beams switch in section 1.`);
+    other = `<p class="sub-hint bs-other">${esc(shown)}${lines.length ? ` ${esc(L('Другие пучки аппарата:', 'Other beams of the machine:'))}</p><ul class="bs-other-list">${lines.map((x) => `<li class="${x.recal ? 'st-out' : ''}">${esc(x.text)}.</li>`).join('')}</ul>` : ` ${esc(L('У пучков других видов отметок нет.', 'Beams of other kinds have no marks.'))}</p>`}`;
+  }
   box.innerHTML = list.length
-    ? `<div class="bs-cards">${list.map(cardHtml).join('')}</div>`
+    ? `<div class="bs-cards">${list.map(cardHtml).join('')}</div>${other}`
     : `<p class="sub-hint">${esc(L('У аппарата нет пучков, используемых в измерениях.', 'The machine has no beams used in measurements.'))}</p>`;
   return list;
 }
@@ -167,10 +194,10 @@ function renderPolicy(j) {
   if (focused) document.getElementById(focused)?.focus();
 }
 
-/** Раздел «Состояние пучков» выбранного аппарата. */
-export function renderBeamStatus(j, machineId) {
+/** Раздел «Состояние пучков» выбранного аппарата: карточки пучков вида kind (переключатель «Пучки» раздела 1). */
+export function renderBeamStatus(j, machineId, kind) {
   if (!$('#hs-st-sec')) return [];
-  const list = renderTable(j, machineId);
+  const list = renderTable(j, machineId, kind);
   renderServices(j, machineId);
   renderPolicy(j);
   return list;

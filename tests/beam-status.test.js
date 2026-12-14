@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { newJournal, normalizeJournal } from '../src/core/journal.js';
 import {
-  POLICY_DEFAULTS, policyOf, setPolicy, policyFieldError, dueOf, beamStatus, machineStatus, journalStatus, statusMessages,
+  POLICY_DEFAULTS, policyOf, setPolicy, policyFieldError, dueOf, beamStatus, machineStatus, journalStatus, statusMessages, otherKindsStatus,
   recordService, removeService, SERVICE_KINDS,
 } from '../src/core/beam-status.js';
 
@@ -227,6 +227,23 @@ test('Итог для «Начала» и замечания: неиспольз
   assert.equal(msgs.length, 1);
   assert.equal(msgs[0].head, 'Нужна внеплановая калибровка');
   assert.match(msgs[0].text, /^6 МВ: калибровка 10\.01\.2026/);
+});
+
+test('Замечания и «другие пучки» по виду пучков (0.91.3): переключатель «Пучки» не прячет пучки другого вида', () => {
+  const j = synth([
+    sess('s1', '2026-01-10', [bm('b6', 0.2), bm('e9', 0.2)]),
+    sess('s2', '2026-03-20', [bm('b6', 2.6), bm('e9', 0.1)], { mode: 'check' }),
+  ]);
+  // фотоны: 6 МВ — нужна калибровка; электроны — нет
+  assert.equal(statusMessages(j, 'm1', { today: TODAY, kinds: ['photon'] }).length, 1);
+  assert.deepEqual(statusMessages(j, 'm1', { today: TODAY, kinds: ['electron'] }), []);
+  // показаны электроны — у фотонов 6 МВ нужна калибровка, 10 МВ без записей не считается
+  const other = otherKindsStatus(j, 'm1', 'electron', { today: TODAY });
+  assert.deepEqual(other, [{ kind: 'photon', recal: ['6 МВ'], verify: [], overdue: [] }]);
+  // показаны фотоны — у электронов отметок нет
+  assert.deepEqual(otherKindsStatus(j, 'm1', 'photon', { today: TODAY }), []);
+  // просроченная проверка выхода 9 МэВ (31 сутки) — в «других пучках» как «срок прошёл»
+  assert.deepEqual(otherKindsStatus(j, 'm1', 'photon', { today: '2026-05-01' }), [{ kind: 'electron', recal: [], verify: [], overdue: ['9 МэВ'] }]);
 });
 
 test('Перенесённые из таблицы значения — тоже измерения выхода, но без камеры', () => {

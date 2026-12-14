@@ -393,6 +393,25 @@ export function machineStatus(j, machineId, opts = {}) {
   return m.beams.filter((b) => b.active !== false).map((b) => beamStatus(j, machineId, b.id, opts)).filter(Boolean);
 }
 
+/**
+ * Пучки аппарата других видов, чем показанный, которым нужно внимание (с 0.91.3) — чтобы при переключателе «Пучки»
+ * раздела 1 не пропустить их: [{ kind, recal: [имена], verify: [имена], overdue: [имена] }], только виды с отметками;
+ * пучки без измерений выхода не считаются.
+ */
+export function otherKindsStatus(j, machineId, kind, opts = {}) {
+  const by = new Map();
+  for (const st of machineStatus(j, machineId, opts)) {
+    // пучок без единого измерения выхода не считается (как в итоге для «Начала»)
+    if (st.kind === kind || (st.links.cal.state === 'none' && st.links.check.state === 'none')) continue;
+    const g = by.get(st.kind) ?? { kind: st.kind, recal: [], verify: [], overdue: [] };
+    by.set(st.kind, g);
+    if (st.recal) g.recal.push(st.beam.name);
+    else if (st.reasons.length) g.verify.push(st.beam.name);
+    else if (DUE_LINKS.some((k) => st.links[k]?.due?.status === 'overdue')) g.overdue.push(st.beam.name);
+  }
+  return [...by.values()].filter((g) => g.recal.length || g.verify.length || g.overdue.length);
+}
+
 /** Звенья, у которых есть срок. */
 export const DUE_LINKS = ['dosimeter', 'cal', 'check', 'scan', 'of'];
 
@@ -419,11 +438,14 @@ export function journalStatus(j, opts = {}) {
   return out;
 }
 
-/** Замечания для «Журнала и трендов»: пучки аппарата, которым нужна внеплановая калибровка или проверка. */
+/**
+ * Замечания для «Журнала и трендов»: пучки аппарата, которым нужна внеплановая калибровка или проверка. opts.kinds —
+ * только пучки этих видов (с 0.91.3: вид, выбранный переключателем «Пучки» раздела 1); без него — все.
+ */
 export function statusMessages(j, machineId, opts = {}) {
   const msgs = [];
   for (const st of machineStatus(j, machineId, opts)) {
-    if (!st.reasons.length) continue;
+    if (!st.reasons.length || (opts.kinds && !opts.kinds.includes(st.kind))) continue;
     const head = st.recal ? L('Нужна внеплановая калибровка', 'Unscheduled calibration needed') : L('Состояние пучка', 'Beam status');
     msgs.push({ level: st.recal ? 'warn' : 'info', head, text: `${st.beam.name}: ${st.reasons.map((r) => r.text).join('; ')}.` });
   }
