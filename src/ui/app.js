@@ -519,6 +519,8 @@ function init() {
     bound: (kind) => tabJournals[kind]?.bound() ?? null,
     blocked: (kind) => tabJournals[kind]?.blocked() ?? '',
     fail: (kind) => tabJournals[kind]?.fail() ?? '',
+    when: (kind) => tabJournals[kind]?.when() ?? null,
+    setWhen: (kind, date, check) => tabJournals[kind]?.setWhen(date, check),
     go: (name) => goTo(name),
   });
   initPlates();

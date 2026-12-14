@@ -176,14 +176,27 @@ function renderBars() {
     if (here && bound) {
       // запись невозможна (ошибки расчёта, пример) — кнопка недоступна, причина видна в полосе (с 0.91.1; раньше щелчок
       // молча не делал ничего: сообщение уходило в блок «Журнал»)
-      const why = bridge?.blocked?.(cur.kind) ?? '';
+      // дата или режим вкладки не те, что у сеанса (0.91.2): запись легла бы в другую запись журнала и в сеансе не
+      // отметилась бы — сначала выбрать: перенести сеанс на дату вкладки или вернуть вкладке дату сеанса
+      const w = bridge?.when?.(cur.kind);
+      const off = !!w && (w.date !== plan.date || w.check !== (plan.mode === 'check'));
+      const offText = off
+        ? L(
+          `Во вкладке ${w.date ? fmtDate(w.date) : 'нет даты'}, ${modeText(w.check ? 'check' : 'cal')}, а у сеанса — ${fmtDate(plan.date)}, ${modeText(plan.mode)}: запись легла бы в журнал не в сеанс, и энергия в сеансе не отметилась бы. Все энергии сеанса записываются в одну запись журнала за одну дату.`,
+          `The tab has ${w.date ? fmtDate(w.date) : 'no date'}, ${modeText(w.check ? 'check' : 'cal')}, while the session has ${fmtDate(plan.date)}, ${modeText(plan.mode)}: the record would go to the journal outside the session, and the energy would not be marked in it. All session energies are recorded to one journal record for one date.`,
+        )
+        : '';
+      const why = off ? offText : bridge?.blocked?.(cur.kind) ?? '';
       const fail = why ? '' : (bridge?.fail?.(cur.kind) ?? '');
       // энергия уже в журнале — дальше можно идти без перезаписи; не записана — «Пропустить» (останется невыполненной)
       const skip = next < 0 ? '' : cur.done
         ? `<button type="button" data-open="${next}" title="${esc(L('Запись этой энергии в журнале остаётся прежней', 'The journal record of this energy stays as it is'))}">${esc(L(`Далее без перезаписи: ${nextName} →`, `Next without re-recording: ${nextName} →`))}</button>`
         : `<button type="button" data-open="${next}" title="${esc(L('Пучок остаётся в сеансе невыполненным', 'The beam stays in the session as not measured'))}">${esc(L('Пропустить', 'Skip'))}</button>`;
       actions = `${prev ? `<button type="button" data-open="${plan.index - 1}">← ${esc(prev.name)}</button>` : ''}<button type="button" class="primary" data-ss="record"${why ? ` disabled title="${esc(L('Сначала исправьте ошибки расчёта', 'Fix the calculation errors first'))}"` : ''}>${esc(next >= 0 ? cur.done ? L(`Записать заново и далее: ${nextName} →`, `Record again and next: ${nextName} →`) : L(`Записать и далее: ${nextName} →`, `Record and next: ${nextName} →`) : cur.done ? L('Записать заново и завершить', 'Record again and finish') : L('Записать и завершить', 'Record and finish'))}</button>${skip}`;
-      if (why) {
+      if (off) {
+        const move = w.date ? `<button type="button" data-ss="move">${esc(L(`Перенести сеанс на ${fmtDate(w.date)}${w.check !== (plan.mode === 'check') ? `, ${modeText(w.check ? 'check' : 'cal')}` : ''}`, `Move the session to ${fmtDate(w.date)}${w.check !== (plan.mode === 'check') ? `, ${modeText(w.check ? 'check' : 'cal')}` : ''}`))}</button>` : '';
+        note = `<p class="jlink-st warn" data-ss-why>${esc(offText)}</p><p class="actions">${move}<button type="button" data-ss="back">${esc(L(`Вернуть вкладке ${fmtDate(plan.date)}, ${modeText(plan.mode)}`, `Set the tab back to ${fmtDate(plan.date)}, ${modeText(plan.mode)}`))}</button></p>`;
+      } else if (why) {
         const way = next < 0 ? '' : cur.done
           ? L(` Или «Далее без перезаписи» — в журнале останется прежняя запись ${cur.name}.`, ` Or “Next without re-recording”: the earlier record of ${cur.name} stays in the journal.`)
           : L(` Или «Пропустить» — ${cur.name} останется в сеансе невыполненной.`, ` Or “Skip”: ${cur.name} stays in the session as not measured.`);
@@ -241,6 +254,22 @@ function record() {
     bridge?.go(`${MODULE_OF[kind]}/session/plan`);
     status(L('Все энергии сеанса записаны в журнал.', 'All session energies have been recorded to the journal.'));
   }
+}
+
+/** Перенести сеанс на дату и режим вкладки (0.91.2): энергии сеанса отмечаются по записям журнала за новую дату. */
+function moveToTab() {
+  const j = getJournal();
+  const it = planProgress(j, plan).items[plan.index];
+  const w = it ? bridge?.when?.(it.kind) : null;
+  if (!w?.date) return;
+  const future = futureDateError(w.date, today());
+  if (future) {
+    status(future);
+    return renderBars();
+  }
+  plan = normalizePlan(j, { ...plan, date: w.date, mode: w.check ? 'check' : 'cal' });
+  persist();
+  render();
 }
 
 function readSetup() {
@@ -317,6 +346,12 @@ export function initSession(b) {
       if (!t) return;
       useKind(KIND_OF[module]);
       if (t.dataset.ss === 'record') record();
+      else if (t.dataset.ss === 'move') moveToTab();
+      else if (t.dataset.ss === 'back') {
+        const it = planProgress(getJournal(), plan).items[plan.index];
+        if (it) bridge?.setWhen?.(it.kind, plan.date, plan.mode === 'check');
+        renderBars();
+      }
       else if (t.dataset.open !== undefined) open(Number(t.dataset.open));
     });
   }

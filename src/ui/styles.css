@@ -1353,6 +1353,8 @@ table.jkv-cert-t td:nth-child(4) { width: 9.5em; }
 .session-bar { margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--sheet); display: grid; gap: 8px; }
 .session-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
 .session-head .actions { align-items: center; }
+/* недоступная запись в полосе сеанса (0.91.1–0.91.2): видно, что кнопка не нажимается, причина — строкой ниже */
+.session-head button:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
 .session-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .session-chips .chip { cursor: pointer; background: transparent; }
 .session-chips .chip.current { font-weight: 600; border-color: var(--accent); }

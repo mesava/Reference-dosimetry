@@ -3,7 +3,7 @@
 // журнал». Измерение идёт во вкладке со всеми поправками; в журнал попадает форма вкладки и итог (core/journal.js:
 // recordTabBeam). Пучки одного аппарата за день в одном режиме — одна запись журнала.
 import { L } from '../core/i18n.js';
-import { beamKind, machineOf, tabBeamPatch, recordTabBeam, tabRecordOf, tabSessionOf, tabWork, calibrationChecks, tabEquipment, tabDate, lastCalibration, chamberText, electrometerText, chamberOf, electrometerOf, saveBeamSettings, staleReadings, blankReadings, SESSION_DEFAULTS, CAL_GEO_KEYS, calGeoText, sameCalGeo, lastPhotonQuality } from '../core/journal.js';
+import { beamKind, machineOf, tabBeamPatch, recordTabBeam, tabRecordOf, tabSessionOf, tabWork, calibrationChecks, tabEquipment, tabDate, lastCalibration, chamberText, electrometerText, chamberOf, electrometerOf, saveBeamSettings, staleReadings, blankReadings, beamKeys, SESSION_DEFAULTS, CAL_GEO_KEYS, calGeoText, sameCalGeo, lastPhotonQuality } from '../core/journal.js';
 import { IMPLAUSIBLE_DEVIATION } from '../core/common.js';
 import { newCheck, withTabChecks, CHECK_REF } from '../core/journal-check.js';
 import { $, esc, richText, currentProtocol, fmt, fmtSigned, today } from './common.js';
@@ -36,6 +36,9 @@ function makeTabJournal(cfg) {
   let armed = '';
   // почему последняя попытка записи не удалась ('' — удалась или не было): для полосы сеанса
   let failText = '';
+  // сеанс (0.91.2): введённое, но не записанное у энергии, с которой ушли, — по пучку, дате и режиму, только в памяти
+  // страницы; при возврате к энергии возвращается во вкладку
+  const stash = new Map();
   // проверки второй камерой пучка журнала: { beamId, list } — черновик, записывается вместе с измерением
   let checks = { beamId: '', list: [] };
   let lastCheck = '';
@@ -554,6 +557,7 @@ function makeTabJournal(cfg) {
    * настройки пучка, камера и электрометр — как при выборе в разделе 1.
    */
   function select(machineId, beamId, { date = '', check = false, session = false } = {}) {
+    if (session) stashNow();
     bind = { machineId, beamId };
     persist();
     note = '';
@@ -577,15 +581,43 @@ function makeTabJournal(cfg) {
     if (!b) return;
     const now = cfg.read();
     const rec = tabRecordOf(j, { machineId: m.id, beamId: b.id, form: now, kind: cfg.kind });
-    const want = rec?.beam.form ? { ...rec.beam.form, [DATE[cfg.kind]]: now[DATE[cfg.kind]], [FIXED[cfg.kind]]: now[FIXED[cfg.kind]] } : blankReadings(cfg.kind);
+    const kept = rec ? null : stash.get(stashKey(b.id, now));
+    const want = rec?.beam.form ? { ...rec.beam.form, [DATE[cfg.kind]]: now[DATE[cfg.kind]], [FIXED[cfg.kind]]: now[FIXED[cfg.kind]] } : { ...blankReadings(cfg.kind), ...(kept ?? {}) };
     const same = (a, c) => JSON.stringify(a ?? '') === JSON.stringify(c ?? '');
     const patch = Object.fromEntries(Object.entries(want).filter(([key, v]) => !same(v, now[key])));
     if (Object.keys(patch).length) cfg.patch(patch);
     lastDate = String(cfg.read()[DATE[cfg.kind]] || '');
-    cfg.status(rec
+    cfg.status(kept
+      ? L(`Энергия сеанса «${b.name}»: возвращено введённое раньше, но ещё не записанное в журнал (показания, условия, качество пучка).`, `Session energy "${b.name}": what was entered earlier but not yet recorded to the journal is back (readings, conditions, beam quality).`)
+      : rec
       ? L(`Энергия сеанса «${b.name}» уже записана в журнал за ${fmtDate(rec.session.date)}: во вкладку возвращено записанное измерение. Его можно исправить и записать заново или перейти дальше.`, `The session energy "${b.name}" is already recorded to the journal for ${fmtDate(rec.session.date)}: the recorded measurement is back in the tab. Correct and record it again, or go on.`)
       : L(`Энергия сеанса «${b.name}»: настройки пучка и камера — из журнала; показания, температура и давление прошлой энергии очищены — введите их для этой.`, `Session energy "${b.name}": the beam settings and chamber come from the journal; the readings, temperature and pressure of the previous energy have been cleared: enter them for this one.`));
     render();
+  }
+
+  /** Ключ черновика энергии сеанса: пучок, дата и режим вкладки. */
+  const stashKey = (beamId, f) => [beamId, f[DATE[cfg.kind]] || '', f[FIXED[cfg.kind]] ? 'check' : 'cal'].join('|');
+
+  /** Запомнить введённое у пучка вкладки перед переходом к другой энергии сеанса (пустое не запоминается). */
+  function stashNow() {
+    const { b } = current(getJournal());
+    if (!b) return;
+    const f = cfg.read();
+    const keys = [...Object.keys(blankReadings(cfg.kind)), ...beamKeys(cfg.kind).quality];
+    const part = Object.fromEntries(keys.filter((k) => k in f).map((k) => [k, f[k]]));
+    const filled = Object.values(part).some((v) => (Array.isArray(v) ? v.some((x) => String(x ?? '').trim() !== '') : String(v ?? '').trim() !== ''));
+    if (filled) stash.set(stashKey(b.id, f), part);
+  }
+
+  /** Дата и режим вкладки (для полосы сеанса: совпадают ли с сеансом). */
+  function when() {
+    const f = cfg.read();
+    return { date: String(f[DATE[cfg.kind]] || ''), check: !!f[FIXED[cfg.kind]] };
+  }
+
+  /** Вернуть вкладке дату и режим сеанса, не трогая показания. */
+  function setWhen(date, check) {
+    cfg.patch({ [DATE[cfg.kind]]: date, [FIXED[cfg.kind]]: check });
   }
 
   /** Почему измерение вкладки сейчас нельзя записать в журнал ('' — можно): для полосы сеанса. */
@@ -599,7 +631,7 @@ function makeTabJournal(cfg) {
     return dry.errors?.length ? dry.errors.slice(0, 3).join(' ') + (dry.errors.length > 3 ? L(` И ещё ${dry.errors.length - 3} — в «Замечаниях».`, ` And ${dry.errors.length - 3} more in Messages.`) : '') : dry.error;
   }
 
-  return { init, render, select, record, blocked, fail: () => failText, bound: () => ({ ...bind }) };
+  return { init, render, select, record, blocked, when, setWhen, fail: () => failText, bound: () => ({ ...bind }) };
 }
 
 /** Подключить пучок журнала ко вкладкам дозиметрии; возвращает { photon, electron, cobalt } — выбор пучка и запись. */

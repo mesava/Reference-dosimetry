@@ -190,3 +190,98 @@ test('сеанс: два пучка фотонов подряд записыва
   assert.deepEqual(lines, []);
   assert.deepEqual(errors, []);
 });
+
+test('сеанс электронов (0.91.2): другая дата во вкладке, перенос сеанса, введённое возвращается при возврате к энергии', async () => {
+  const { page, errors } = await openPage(browser);
+  const pause = (ms = 300) => page.waitForTimeout(ms);
+  const cells = async (s, vals) => {
+    const c = page.locator(`#module-electrons .cells[data-series="${s}"] input`);
+    for (let i = 0; i < vals.length; i++) await c.nth(i).fill(vals[i]);
+  };
+  await page.goto(`${server.url}/index.html#equipment`);
+  await page.waitForSelector('#eq_department');
+  await page.click('#eq-add-machine');
+  await pause();
+  await page.locator('[data-card^="machine:"] input[data-bind$="|name"]').fill('Versa HD');
+  for (const n of ['6 MeV', '8 MeV', '10 MeV']) {
+    await page.locator('[data-add-ebeam]').click();
+    await pause();
+    await page.locator('[data-card^="beam:"] input[data-bind$="|name"]').last().fill(n);
+  }
+  await page.click('#eq-add-electrometer');
+  await pause();
+  await page.locator('[data-card^="electrometer:"] select[data-bind$="|maker"]').selectOption('PTW');
+  await pause();
+  await page.click('#eq-add-chamber');
+  await pause();
+  const ch = page.locator('[data-card^="chamber:"]').last();
+  await ch.locator('select[data-bind$="|maker"]').selectOption('PTW');
+  await pause();
+  await ch.locator('select[data-bind$="|form.ch_model"]').selectOption('ROOS');
+  await pause();
+  await ch.locator('input[data-bind$="|form.ch_serial"]').fill('000222');
+  await ch.locator('input[data-bind$="|form.ch_ndw"]').fill('0,08150');
+  await pause();
+  const measure = async () => {
+    await page.fill('#e_env_T', '21,0');
+    await page.fill('#e_env_P', '100,2');
+    await page.selectOption('#e_r50_method', 'i50');
+    await page.fill('#e_i50', '4,80');
+    await page.fill('#e_V1', '200');
+    await cells('e_M1', ['13,310', '13,312', '13,308']);
+    await cells('e_Mopp', ['-13,330', '-13,333', '-13,328']);
+    await cells('e_M2', ['13,290', '13,291', '13,288']);
+    await page.fill('#e_zmax', '2,7');
+    await page.fill('#e_pdd', '99,6');
+    await page.fill('#e_nominal', '1,000');
+    await pause(600);
+  };
+  await page.goto(`${server.url}/index.html#electrons/session`);
+  await pause(500);
+  await page.fill('#ss_date', '2024-06-19');
+  await pause();
+  await page.locator('#session-root [data-ss=start]').click();
+  await pause(800);
+  const bar = page.locator('#e-sbar');
+  await measure();
+  await bar.locator('[data-ss=record]').click();
+  await pause(800);
+  assert.equal(await page.inputValue('#e_beam'), '8 MeV');
+  assert.match(await bar.innerText(), /✓ 6 MeV/);
+
+  // 8 MeV: дату во вкладке сменили — запись ушла бы мимо сеанса: кнопка недоступна, два выхода
+  await page.fill('#e_date', '2024-06-24');
+  await pause(400);
+  await measure();
+  assert.ok(await bar.locator('[data-ss=record]').isDisabled());
+  assert.match(await bar.locator('[data-ss-why]').innerText(), /Во вкладке 24\.06\.2024, калибровка в воде, а у сеанса — 19\.06\.2024/);
+  // вернуть вкладке дату сеанса — показания остаются, запись снова доступна
+  await bar.locator('[data-ss=back]').click();
+  await pause(500);
+  assert.equal(await page.inputValue('#e_date'), '2024-06-19');
+  assert.equal(await page.locator('#module-electrons .cells[data-series="e_M1"] input').first().inputValue(), '13,310');
+  assert.ok(await bar.locator('[data-ss=record]').isEnabled());
+  // снова 24.06 и «Перенести сеанс»: сеанс за 24.06, 6 MeV за эту дату не записан
+  await page.fill('#e_date', '2024-06-24');
+  await pause(500);
+  await bar.locator('[data-ss=move]').click();
+  await pause(500);
+  assert.match(await bar.innerText(), /Сеанс · Versa HD · 24\.06\.2024[\s\S]*○ 6 MeV[\s\S]*● 8 MeV/);
+  assert.ok(await bar.locator('[data-ss=record]').isEnabled());
+  // уход к 10 MeV без записи и возврат: введённое у 8 MeV возвращается, дата — сеанса
+  await bar.locator('[data-open="2"]').first().click();
+  await pause(600);
+  assert.equal(await page.inputValue('#e_beam'), '10 MeV');
+  assert.equal(await page.locator('#module-electrons .cells[data-series="e_M1"] input').first().inputValue(), '');
+  await bar.locator('button', { hasText: '← 8 MeV' }).click();
+  await pause(600);
+  assert.equal(await page.inputValue('#e_beam'), '8 MeV');
+  assert.equal(await page.inputValue('#e_date'), '2024-06-24');
+  assert.equal(await page.locator('#module-electrons .cells[data-series="e_M1"] input').first().inputValue(), '13,310');
+  assert.equal(await page.inputValue('#e_i50'), '4,80');
+  await bar.locator('[data-ss=record]').click();
+  await pause(800);
+  assert.equal(await page.inputValue('#e_beam'), '10 MeV');
+  assert.match(await bar.innerText(), /✓ 8 MeV/);
+  assert.deepEqual(errors, []);
+});
