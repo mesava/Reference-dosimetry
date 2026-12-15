@@ -23,11 +23,14 @@
 // Ограничения (сообщаются, а не обходятся): только HFS, гантри 0°, стол 0° (core/bd-dicom.js, beamGeometry); только
 // аксиальная сетка RT Dose; кривые сравниваются в относительной дозе после нормировки обеих в одной точке.
 import { L } from './i18n.js';
+import { parseMeasurement } from './bd-import.js';
 import { parseDicom, readRtDose, readRtPlan, beamGeometry, sampleCurve, fieldFromJaws, doseAt } from './bd-dicom.js';
 import { interp, profileParams } from './bd-analysis.js';
 import { dtaPoint, normalizeCurve } from './bd-compare.js';
 import { REGIONS, testOf } from './tps-data.js';
-import { confidenceLimit, regionTol, recordTpsCheck } from './tps.js';
+import { confidenceLimit, regionTol, recordTpsCheck, tpsOf, algOf } from './tps.js';
+import { beamOf, uid } from './journal.js';
+import { pddKey, profileKey } from './scan-keys.js';
 
 const fin = Number.isFinite;
 const round = (v, d = 4) => (fin(v) ? Math.round(v * 10 ** d) / 10 ** d : null);
@@ -96,6 +99,83 @@ export function pairCheck(plan, dose, beamNumber) {
   if (!fin(dose.beamNumber) && (plan.beams?.length ?? 0) > 1) warnings.push(L('RT Dose — сумма всех пучков плана; геометрия кривой берётся от выбранного пучка.', 'The RT Dose is the sum of all plan beams; the curve geometry is taken from the selected beam.'));
   if (String(dose.units).toUpperCase() !== 'GY') warnings.push(L(`Единицы RT Dose: ${dose.units || 'не указаны'} (ожидаются Гр).`, `RT Dose units: ${dose.units || 'not given'} (Gy expected).`));
   return { errors, warnings };
+}
+
+// ---------------------------------------------------------------- кривая СП файлом (с 0.93.1)
+
+/**
+ * Плоскость дозы Monaco для проверки плана («.4», ASCII): строки «ключ,значения» (PlaneDesc — «C:», «S:» или «T:» и
+ * положение; DoseUnits; Upperleft — x и вертикаль верхнего левого узла, мм; DosePtsxy — столбцов и строк; DoseResmm —
+ * шаг, мм), затем матрица дозы по строкам сверху вниз через запятую. Формат описан по самим файлам: ключи названы
+ * в заголовке. { plane, desc, units, x[], v[], dose(i, j) } или { error }.
+ */
+export function parseMonacoPlane(text) {
+  const lines = String(text ?? '').split(/\r\n|\r|\n/);
+  const head = {};
+  let i = 0;
+  for (; i < lines.length; i++) {
+    const m = lines[i].match(/^\s*([A-Za-z][A-Za-z ()_,]*?)\s*,(.*)$/);
+    if (m && !/^[\d.\s,-]+$/.test(lines[i])) head[m[1].trim()] = m[2].trim();
+    else if (/^\s*-?\d/.test(lines[i]) && lines[i].includes(',') && head.DosePtsxy) break;
+  }
+  const pts = String(head.DosePtsxy ?? '').split(',').map(Number);
+  const ul = String(head.Upperleft ?? '').split(',').map(Number);
+  const res = Number(head.DoseResmm);
+  if (!(pts[0] > 1 && pts[1] > 1) || ul.length < 2 || !ul.every(fin) || !(res > 0)) return { error: L('Это не плоскость дозы Monaco (.4): нет DosePtsxy, Upperleft или DoseResmm.', 'This is not a Monaco dose plane (.4): DosePtsxy, Upperleft or DoseResmm is missing.') };
+  const [cols, rows] = pts;
+  const data = new Float64Array(cols * rows);
+  let r = 0;
+  for (; i < lines.length && r < rows; i++) {
+    if (!lines[i].trim()) continue;
+    const v = lines[i].split(',').filter((t) => t.trim() !== '').map(Number);
+    if (v.length < cols) return { error: L(`Строка ${r + 1} матрицы короче ${cols} значений.`, `Matrix row ${r + 1} is shorter than ${cols} values.`) };
+    for (let c = 0; c < cols; c++) data[r * cols + c] = v[c];
+    r++;
+  }
+  if (r < rows) return { error: L(`В матрице ${r} строк вместо ${rows}.`, `The matrix has ${r} rows instead of ${rows}.`) };
+  const desc = String(head.PlaneDesc ?? '');
+  const plane = /^\s*([CST])\s*:/i.exec(desc)?.[1]?.toUpperCase() ?? '';
+  const x = Array.from({ length: cols }, (_, c) => ul[0] + c * res);
+  const v = Array.from({ length: rows }, (_, j) => ul[1] - j * res);
+  return { plane, desc, units: String(head.DoseUnits ?? '').split(',')[0].trim(), x, v, cols, rows, res, dose: (c, j) => data[j * cols + c] };
+}
+
+/** Профили корональной плоскости через (0, 0): поперёк (X) — строка, вдоль (Y) — столбец. */
+export function planeProfiles(pl) {
+  if (pl.plane !== 'C') return { error: L('Из плоскости Monaco берутся профили только корональной плоскости (PlaneDesc «C:»): у неё по горизонтали X, по вертикали Y.', 'Only coronal Monaco planes (PlaneDesc “C:”) give profiles here: X horizontally, Y vertically.') };
+  const near0 = (a) => a.reduce((b, t, k) => (Math.abs(t) < Math.abs(a[b]) ? k : b), 0);
+  const c0 = near0(pl.x);
+  const j0 = near0(pl.v);
+  const px = pl.x.map((x, c) => ({ x, y: pl.dose(c, j0) }));
+  const py = pl.v.map((v, j) => ({ x: v, y: pl.dose(c0, j) })).sort((a, b) => a.x - b.x);
+  return { curves: [{ axis: 'x', points: px }, { axis: 'y', points: py }], offAxis: [pl.x[c0], pl.v[j0]] };
+}
+
+/**
+ * Кривые расчёта СП из файла: плоскость Monaco «.4» (корональная — профили X и Y через ось) или кривые в формате
+ * сканера и таблицы «положение; доза» (core/bd-import.js). axis 'pdd' | 'x' | 'y' | '' (таблица — линия не указана).
+ * { curves: [{ id, axis, depthMm, points, label }], note } или { error }.
+ */
+export function tpsFileCurves(text, name = '') {
+  const t = String(text ?? '');
+  if (/^\s*DosePtsxy\s*,/m.test(t.slice(0, 3000)) && /^\s*Upperleft\s*,/m.test(t.slice(0, 3000))) {
+    const pl = parseMonacoPlane(t);
+    if (pl.error) return pl;
+    const pp = planeProfiles(pl);
+    if (pp.error) return pp;
+    const off = pp.offAxis.some((v) => Math.abs(v) > 0.51) ? L(` (ближайшие к оси узлы: X ${pp.offAxis[0]}, Y ${pp.offAxis[1]} мм)`, ` (nodes nearest to the axis: X ${pp.offAxis[0]}, Y ${pp.offAxis[1]} mm)`) : '';
+    return {
+      curves: pp.curves.map((c) => ({ id: `c:${c.axis}`, axis: c.axis, depthMm: null, points: c.points, label: L(`Monaco ${pl.desc}: профиль ${c.axis === 'x' ? 'поперёк (X)' : 'вдоль (Y)'}`, `Monaco ${pl.desc}: ${c.axis === 'x' ? 'crossline (X)' : 'inline (Y)'} profile`) })),
+      note: L(`Плоскость ${pl.cols}×${pl.rows}, шаг ${pl.res} мм, ${pl.units}${off}. Глубину плоскости файл не хранит: проверьте, что она та же, что у измеренного профиля.`, `Plane ${pl.cols}×${pl.rows}, step ${pl.res} mm, ${pl.units}${off}. The file does not store the plane depth: check that it equals the depth of the measured profile.`),
+    };
+  }
+  const parsed = parseMeasurement(t, name, { unit: 'mm', kind: 'pdd' });
+  if (parsed.error) return { error: parsed.error };
+  const curves = (parsed.curves ?? [])
+    .filter((c) => ['pdd', 'x', 'y'].includes(c.kind) && c.points?.length >= 5)
+    .map((c, k) => ({ id: `c:${k}`, axis: c.meta?.format === 'csv' ? '' : c.kind, depthMm: fin(c.depthMm) ? c.depthMm : null, points: c.points, label: c.meta?.format === 'csv' ? L(`таблица «${name}»`, `table “${name}”`) : `${c.kind === 'pdd' ? 'PDD' : c.kind === 'x' ? L('профиль поперёк (X)', 'crossline (X) profile') : L('профиль вдоль (Y)', 'inline (Y) profile')}${fin(c.depthMm) && c.kind !== 'pdd' ? `, ${L('глубина', 'depth')} ${round(c.depthMm / 10, 1)} ${L('см', 'cm')}` : ''}` }));
+  if (!curves.length) return { error: L(`В файле «${name}» нет кривых.`, `The file “${name}” has no curves.`) };
+  return { curves, note: '' };
 }
 
 // ---------------------------------------------------------------- расчётная кривая
@@ -333,7 +413,7 @@ export function recordTpsCurveCheck(j, input, opts = {}) {
   const depthMm = axis === 'pdd' ? null : round(Number(input.depthMm), 1);
   const meta = {
     // одна запись в день на ячейку и кривую: линия (PDD или профиль на глубине), поле и РИП плана
-    key: `${axis}@${depthMm ?? ''}@${fieldCm ? fieldCm.join('x') : ''}@${fin(p.ssdCm) ? round(p.ssdCm, 1) : ''}`,
+    key: `${axis}@${depthMm ?? ''}@${fieldCm ? fieldCm.join('x') : ''}@${fin(p.ssdCm) ? round(p.ssdCm, 1) : ''}${input.calcSource?.kind === 'file' ? `@f${String(input.source?.text ?? '')}` : ''}`,
     axis,
     depthMm,
     norm: res.norm,
@@ -341,7 +421,75 @@ export function recordTpsCurveCheck(j, input, opts = {}) {
     nPoints: res.n,
     skipped: res.skipped,
     source: { kind: input.source?.kind === 'base' ? 'base' : 'file', text: String(input.source?.text ?? '') },
+    // откуда расчёт СП: RT Dose или файл кривой (с 0.93.1)
+    calc: { kind: input.calcSource?.kind === 'file' ? 'file' : 'rtdose', text: String(input.calcSource?.text ?? '') },
     plan: { energy: fin(p.energy) ? p.energy : null, fieldCm, ssdCm: fin(p.ssdCm) ? round(p.ssdCm, 1) : null, mu: fin(p.mu) ? round(p.mu, 2) : null },
   };
   return recordTpsCheck(j, { ...input, rows: [], _curve: { res, rows: keyRows(res, axis), meta } }, opts);
 }
+
+// ---------------------------------------------------------------- кривые СП, сохранённые у системы (с 0.93.1)
+// Кривые расчёта хранятся у системы планирования (tps.curves), отдельно от баз ускорителя листа «PDD и профили»:
+// база ускорителя — эталон его постоянства, кривая СП — расчёт модели; после обновления СП новую версию сравнивают
+// с кривыми прежней (MPPG 5.b, разд. 9.1, п. 5). Своя кривая на алгоритм, пучок, линию (PDD или профиль на глубине,
+// поле, РИП) и версию системы; та же версия — замена.
+
+/** Ключ кривой СП: как у баз листа «PDD и профили» (core/scan-keys.js). */
+export const tpsCurveKey = (axis, depthMm, fieldCm, ssdCm) => (axis === 'pdd' ? pddKey({ ssdCm, fieldCm }) : profileKey(axis, depthMm, fieldCm, 0, ssdCm));
+
+const packGy = (points) => points.filter((p) => fin(p.x) && fin(p.y)).map((p) => [Math.round(p.x * 10) / 10, Number(p.y.toPrecision(6))]);
+export const unpackGy = (packed) => (Array.isArray(packed) ? packed : []).map(([x, y]) => ({ x, y })).filter((p) => fin(p.x) && fin(p.y));
+
+/**
+ * Сохранить кривую расчёта у системы: input { tpsId, algId, beamId, axis, depthMm, points (Гр), plan: { energy,
+ * fieldCm, ssdCm, mu, fractions }, date, staff, notes }. { record, replaced } или { error }.
+ */
+export function saveTpsCurve(j, input) {
+  const tps = tpsOf(j, input.tpsId);
+  if (!tps) return { error: L('Выберите систему планирования.', 'Select the planning system.') };
+  if (!algOf(tps, input.algId)) return { error: L('Выберите алгоритм расчёта.', 'Select the calculation algorithm.') };
+  if (!beamOf(j, input.beamId) || !tps.beams.includes(input.beamId)) return { error: L('Выберите пучок, который считается в этой системе.', 'Select a beam calculated in this system.') };
+  const axis = input.axis;
+  if (!['pdd', 'x', 'y'].includes(axis)) return { error: L('Неизвестная линия кривой.', 'Unknown curve line.') };
+  const pts = (input.points ?? []).filter((p) => fin(p.x) && fin(p.y));
+  if (pts.length < 5) return { error: L('В кривой меньше пяти точек.', 'The curve has fewer than five points.') };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(input.date ?? ''))) return { error: L('Укажите дату расчёта.', 'Enter the calculation date.') };
+  const p = input.plan ?? {};
+  const fieldCm = Array.isArray(p.fieldCm) && p.fieldCm.every(fin) ? p.fieldCm.map((v) => round(v, 2)) : null;
+  const ssdCm = fin(p.ssdCm) ? round(p.ssdCm, 1) : null;
+  const depthMm = axis === 'pdd' ? null : round(Number(input.depthMm), 1);
+  const key = tpsCurveKey(axis, depthMm, fieldCm, ssdCm);
+  const version = String(tps.version ?? '');
+  const list = tps.curves ?? [];
+  const old = list.find((c) => c.algId === input.algId && c.beamId === input.beamId && c.key === key && c.version === version);
+  const record = {
+    id: old?.id ?? uid('tcv'),
+    algId: input.algId,
+    beamId: input.beamId,
+    key,
+    axis,
+    depthMm,
+    fieldCm,
+    ssdCm,
+    energy: fin(p.energy) ? p.energy : null,
+    mu: fin(p.mu) ? round(p.mu, 3) : null,
+    fractions: fin(p.fractions) ? p.fractions : 1,
+    version,
+    date: input.date,
+    staff: String(input.staff ?? ''),
+    notes: String(input.notes ?? ''),
+    saved: new Date().toISOString(),
+    curve: packGy(pts),
+  };
+  tps.curves = [...list.filter((c) => c.id !== record.id), record];
+  return { record, replaced: !!old };
+}
+
+export function removeTpsCurve(j, tpsId, id) {
+  const tps = tpsOf(j, tpsId);
+  if (tps) tps.curves = (tps.curves ?? []).filter((c) => c.id !== id);
+}
+
+/** Кривые СП системы для алгоритма и пучка (новые — первыми). */
+export const tpsCurvesOf = (j, tpsId, algId, beamId) =>
+  (tpsOf(j, tpsId)?.curves ?? []).filter((c) => (!algId || c.algId === algId) && (!beamId || c.beamId === beamId)).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.saved).localeCompare(String(a.saved)));

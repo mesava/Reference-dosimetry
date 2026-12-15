@@ -141,7 +141,7 @@ export const tpsText = (s) => [String(s?.name ?? '').trim() || (s?.product in PR
 
 /** Новая система (Monaco с XVMC — как у большинства пользователей Elekta; меняется в карточке). */
 export function addTps(j, { product = 'monaco', name = '' } = {}) {
-  const s = { ...TPS_DEFAULTS, id: uid('tps'), product, name, algorithms: [{ ...ALG_DEFAULTS, id: uid('alg'), algo: product === 'eclipse' ? 'aaa' : 'xvmc' }], beams: [], na: {} };
+  const s = { ...TPS_DEFAULTS, id: uid('tps'), product, name, algorithms: [{ ...ALG_DEFAULTS, id: uid('alg'), algo: product === 'eclipse' ? 'aaa' : 'xvmc' }], beams: [], na: {}, curves: [] };
   j.tpsSystems = [...(j.tpsSystems ?? []), s];
   return s;
 }

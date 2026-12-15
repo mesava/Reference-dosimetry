@@ -10,7 +10,7 @@ import {
   addTps, updateTps, removeTps, addAlgorithm, updateAlgorithm, removeAlgorithm, setTpsBeam, tpsCandidateBeams, tpsBeams, tpsOf, algOf, tpsText,
   registry, cellKey, setNotApplicable, recordTpsCheck, removeTpsCheck, MPPG,
 } from '../core/tps.js';
-import { CURVE_TESTS, isCurveTest, readDicomFile, doseInfo, planBeams, pairCheck, tpsCurve, dosePerMu, depthOfMax, compareTpsCurve, recordTpsCurveCheck, SKIP_REASONS, TAIL_MM } from '../core/tps-curves.js';
+import { CURVE_TESTS, isCurveTest, tpsFileCurves, saveTpsCurve, removeTpsCurve, tpsCurvesOf, unpackGy, readDicomFile, doseInfo, planBeams, pairCheck, tpsCurve, dosePerMu, depthOfMax, compareTpsCurve, recordTpsCurveCheck, SKIP_REASONS, TAIL_MM } from '../core/tps-curves.js';
 import { parseMeasurement } from '../core/bd-import.js';
 import { pddCurves, curveLabel, depthBasesOf, pddKeyText, parsePddKey, unpackCurve } from '../core/depth-dose.js';
 import { profileCurves, profileBasesOf, parseProfileKey, profileAxisText } from '../core/scan-profile.js';
@@ -26,7 +26,7 @@ import { tpsTip } from './tps-tips.js';
 const KEY = 'reference-dosimetry.tps';
 const SHEETS = ['systems', 'registry', 'points', 'curves'];
 const emptyRow = () => ({ label: '', region: '', calc: '', meas: '' });
-const DRAFT = { tpsId: '', algId: '', beamId: '', test: '5.1', date: '', staff: '', notes: '', conditions: '', norm: '', tol: {}, rows: [emptyRow(), emptyRow(), emptyRow()], verdict: '', naReason: '', stash: {}, cMeas: '', cNormMode: '', cNormAt: '', cHigh: 'high1', cMuDepth: '' };
+const DRAFT = { tpsId: '', algId: '', beamId: '', test: '5.1', date: '', staff: '', notes: '', conditions: '', norm: '', tol: {}, rows: [emptyRow(), emptyRow(), emptyRow()], verdict: '', naReason: '', stash: {}, cMeas: '', cNormMode: '', cNormAt: '', cHigh: 'high1', cMuDepth: '', cCalcSrc: 'rt', cCalc: '', cSaveDepth: '' };
 let draft = structuredClone(DRAFT);
 let sheet = 'systems';
 let statusEl = null;
@@ -138,6 +138,14 @@ function systemCardHtml(j, s, n) {
       <td>${used(a.id) ? `<small class="muted">${esc(L(`проверок: ${used(a.id)}`, `checks: ${used(a.id)}`))}</small>` : `<button type="button" class="link-btn" data-tps-alg-del="${esc(a.id)}" data-tps="${esc(s.id)}">${esc(L('Удалить', 'Delete'))}</button>`}</td></tr>`)
     .join('');
   const checks = (j.tpsChecks ?? []).filter((c) => c.tpsId === s.id).length;
+  const curves = tpsCurvesOf(j, s.id);
+  const bName = (id) => tpsBeams(j, s).find((b) => b.beam.id === id)?.beam.name ?? '—';
+  const curvesHtml = curves.length
+    ? `<h3 class="tps-h3"><span${tpsTip('tpscurve')}>${esc(L('Кривые СП, сохранённые у системы', 'TPS curves stored with the system'))}</span></h3>
+    <div class="table-wrap"><table class="factors tps-curves"><thead><tr><th>${esc(L('Алгоритм', 'Algorithm'))}</th><th>${esc(L('Пучок', 'Beam'))}</th><th>${esc(L('Кривая', 'Curve'))}</th><th>${esc(L('Версия', 'Version'))}</th><th>${esc(L('Дата', 'Date'))}</th><th></th></tr></thead><tbody>${curves
+      .map((r) => `<tr><td>${esc(algoText(algOf(s, r.algId)))}</td><td>${esc(bName(r.beamId))}</td><td>${esc(tpsKeyText(r))}</td><td>${esc(r.version || '—')}</td><td>${esc(fmtDate(r.date))}</td><td><button type="button" class="link-btn" data-tps-curve-del="${esc(r.id)}" data-tps="${esc(s.id)}">${esc(L('Удалить', 'Delete'))}</button></td></tr>`)
+      .join('')}</tbody></table></div>`
+    : '';
   return `<section class="start-card plates-card tps-card${isRetired(s) ? ' retired' : ''}" data-tps-card="${esc(s.id)}"><h2><span class="step-no">${n}</span> ${esc(tpsText(s))}${isRetired(s) ? ` <span class="chip none">${esc(L('выведена из работы', 'retired'))}</span>` : ''}</h2>
     <div class="grid">
       <div class="field"><label for="tps_product_${esc(s.id)}">${esc(L('Система', 'System'))}</label><select id="tps_product_${esc(s.id)}" data-tps="${esc(s.id)}" data-f="product">${Object.keys(PRODUCTS).map((k) => opt(k, productText(k), s.product)).join('')}</select></div>
@@ -152,6 +160,7 @@ function systemCardHtml(j, s, n) {
     <div class="actions"><button type="button" data-tps-act="alg-add" data-tps="${esc(s.id)}">${esc(L('Добавить алгоритм', 'Add an algorithm'))}</button></div>
     <h3 class="tps-h3">${esc(L('Пучки, которые считаются в этой системе', 'Beams calculated in this system'))}</h3>
     ${beamsHtml}
+    ${curvesHtml}
     <div class="actions">
       <button type="button" data-tps-go="registry" data-tps="${esc(s.id)}">${esc(L('Реестр тестов', 'Test registry'))} →</button>
       ${checks ? `<small class="muted">${esc(L(`Проверок в журнале: ${checks}. Систему с проверками не удалить — отметьте дату вывода из работы.`, `Checks in the journal: ${checks}. A system with checks cannot be deleted: set the retirement date.`))}</small>` : `<button type="button" data-tps-del="${esc(s.id)}">${esc(L('Удалить систему', 'Delete the system'))}</button>`}
@@ -341,6 +350,8 @@ function checksHtml(j, c, n) {
 // RT Plan и RT Dose, файл сканера — только в памяти страницы: в журнал идут итог по областям, опорные точки и условия
 let rt = { plan: null, dose: null, planFile: '', doseFile: '', beamNo: null };
 let scan = null;
+// кривая СП файлом (с 0.93.1): { name, curves, note } — плоскость Monaco .4, файл сканера или таблица
+let tpsFile = null;
 let shownCheck = '';
 
 const cm1 = (mm) => fmt(mm / 10, Math.abs(mm / 10 - Math.round(mm / 10)) < 1e-9 ? 0 : 1);
@@ -393,7 +404,36 @@ function normOf(m, c) {
   return { mode, at: fin(at) ? at * 10 : m.axis === 'pdd' ? 100 : 0 };
 }
 
+const fileMode = () => draft.cCalcSrc === 'file' || draft.cCalcSrc === 'stored';
+/** Подпись ключа кривой СП (как у баз листа «PDD и профили»). */
+const tpsKeyText = (r) => (r.axis === 'pdd' ? `PDD: ${pddKeyText(r.key)}` : profKeyText(r.key));
+/** Кривые СП для сравнения: из файла или сохранённые у системы для выбранного алгоритма и пучка. */
+function calcCurves(j, c) {
+  if (draft.cCalcSrc === 'stored') {
+    return tpsCurvesOf(j, c.tps?.id, c.alg?.id, c.beam?.beam.id).map((r) => ({ id: `s:${r.id}`, axis: r.axis, depthMm: r.depthMm, points: unpackGy(r.curve), label: `${tpsKeyText(r)} · ${r.version ? `${L('версия', 'version')} ${r.version}` : L('версия не указана', 'version not given')} · ${fmtDate(r.date)}`, stored: r }));
+  }
+  return tpsFile?.curves ?? [];
+}
+/** Кривая СП для измеренной кривой m: выбранная или первая с той же линией. */
+function fileCurve(list, m) {
+  return list.find((x) => x.id === draft.cCalc) ?? list.find((x) => x.axis === m?.axis) ?? list.find((x) => !x.axis) ?? list[0] ?? null;
+}
+const lineText = (a) => (a === 'pdd' ? 'PDD' : a === 'x' ? L('поперёк (X)', 'crossline (X)') : L('вдоль (Y)', 'inline (Y)'));
+
 function curvesNow(j, c) {
+  if (fileMode()) {
+    const list = calcCurves(j, c);
+    if (!list.length || !c.test) return null;
+    const m = pickMeas(measList(j, c), null);
+    if (!m) return null;
+    const cc = fileCurve(list, m);
+    if (!cc) return null;
+    if (cc.axis && cc.axis !== 'pdd' && fin(cc.depthMm) && fin(m.depthMm) && Math.abs(cc.depthMm - m.depthMm) > 1) return { m, cc, error: L(`Кривая СП — на глубине ${cm1(cc.depthMm)} см, измерение — на ${cm1(m.depthMm)} см.`, `The TPS curve is at ${cm1(cc.depthMm)} cm depth, the measurement at ${cm1(m.depthMm)} cm.`) };
+    if (cc.axis && cc.axis !== m.axis) return { m, cc, error: L(`Кривая СП — ${lineText(cc.axis)}, измерение — ${lineText(m.axis)}: выберите кривые одной линии.`, `The TPS curve is ${lineText(cc.axis)}, the measurement is ${lineText(m.axis)}: choose curves of the same line.`) };
+    const fff = c.beam?.kind === 'photon' && !!c.beam.beam.form?.meta_fff;
+    const res = compareTpsCurve(c.test.id, cc.points, m.points, { axis: m.axis, norm: normOf(m, c), tol: draft.tol, high: draft.cHigh, fff });
+    return { m, cc, beam: null, fff, res };
+  }
   const beam = rtBeam();
   if (!rt.plan || !rt.dose || !beam || !c.test) return null;
   const list = measList(j, c);
@@ -406,10 +446,40 @@ function curvesNow(j, c) {
   return { m, beam, fff, res };
 }
 
+function srcSelectHtml() {
+  return `<div class="field span-2"><label for="tps_csrc">${esc(L('Откуда расчёт', 'Calculation source'))}</label><select id="tps_csrc" data-c="cCalcSrc">${opt('rt', L('RT Plan и RT Dose (DICOM)', 'RT Plan and RT Dose (DICOM)'), draft.cCalcSrc)}${opt('stored', L('кривая СП, сохранённая у системы', 'TPS curve stored with the system'), draft.cCalcSrc)}${opt('file', L('кривая СП файлом: плоскость Monaco .4, таблица, формат сканера', 'TPS curve file: Monaco .4 plane, table, scanner format'), draft.cCalcSrc)}</select></div>`;
+}
+
+/** Сохранить расчёт у системы: PDD по оси и профили X и Y на глубине. */
+function saveHtml(j, c, beam) {
+  const m = pickMeas(measList(j, c), beam);
+  const depth = parseNumber(draft.cSaveDepth);
+  const d = fin(depth) ? depth : m && m.axis !== 'pdd' && fin(m.depthMm) ? m.depthMm / 10 : 10;
+  const n = tpsCurvesOf(j, c.tps?.id, c.alg?.id, c.beam?.beam.id).length;
+  return `<h3 class="tps-h3"><span${tpsTip('tpscurve')}>${esc(L('Кривые СП — в систему планирования', 'TPS curves to the planning system'))}</span></h3>
+    <div class="grid"><div class="field"><label for="tps_sd">${esc(L('Глубина профилей, см', 'Profile depth, cm'))}</label><input type="text" class="num" inputmode="decimal" id="tps_sd" data-c="cSaveDepth" value="${esc(draft.cSaveDepth || fmt(d, 1))}"></div></div>
+    <div class="actions"><button type="button" data-tps-act="save-tps" data-depth="${esc(String(d))}">${esc(L('Сохранить кривые СП: PDD и профили X, Y', 'Save TPS curves: PDD and X, Y profiles'))}</button>${n ? ` <small class="muted">${esc(L(`у этого алгоритма и пучка сохранено: ${n}`, `stored for this algorithm and beam: ${n}`))}</small>` : ''}</div>
+    <p class="sub-hint">${esc(L('Кривые хранятся у системы, алгоритма и пучка отдельно от баз ускорителя листа «PDD и профили»; своя на каждую версию системы — после обновления новую версию можно сравнить с прежней.', 'The curves are stored with the system, algorithm and beam, separately from the linac baselines of the “PDD and profiles” sheet; one per system version, so a new version can be compared with the previous one after an upgrade.'))}</p>`;
+}
+
+function tpsFileCardHtml(j, c) {
+  const stored = draft.cCalcSrc === 'stored';
+  const src = srcSelectHtml();
+  const list = calcCurves(j, c);
+  const cur = fileCurve(list, pickMeas(measList(j, c), null))?.id;
+  const sel = list.length ? `<div class="field span-2"><label for="tps_ccurve">${esc(L('Кривая СП', 'TPS curve'))}</label><select id="tps_ccurve" data-c="cCalc">${list.map((x) => opt(x.id, x.label, cur)).join('')}</select></div>` : '';
+  return `<section class="start-card plates-card"><h2><span class="step-no">2</span> ${esc(L('Расчёт системы планирования', 'Planning system calculation'))}</h2>
+    <div class="grid">${src}${stored ? '' : `<div class="field span-2"><label for="tps_cfile">${esc(L('Файл кривой СП', 'TPS curve file'))}</label><input type="file" id="tps_cfile" data-tps-file="tpsfile"></div>`}${sel}</div>
+    ${stored && !list.length ? `<p class="sub-hint">${esc(L('У этого алгоритма и пучка сохранённых кривых СП нет: загрузите RT Plan и RT Dose и нажмите «Сохранить кривые СП».', 'This algorithm and beam have no stored TPS curves: load RT Plan and RT Dose and press “Save TPS curves”.'))}</p>` : ''}
+    ${!stored && tpsFile ? `<p class="tps-files"><small>${esc(L(`Файл: ${tpsFile.name}, кривых: ${list.length}.`, `File: ${tpsFile.name}, curves: ${list.length}.`))} ${esc(tpsFile.note || '')}</small></p>` : ''}
+    <p class="sub-hint">${esc(L('Кривая СП сравнивается с выбранной ниже измеренной кривой по той же линии; у таблицы «положение; доза» линия не указана — она берётся от измерения. Дозу на МЕ для 5.1 и 8.1 даёт только RT Dose.', 'The TPS curve is compared with the measured curve selected below along the same line; a “position; dose” table has no line, so the measurement line is used. Dose per MU for 5.1 and 8.1 comes only from RT Dose.'))}</p></section>`;
+}
+
 function rtCardHtml(j, c) {
+  if (fileMode()) return tpsFileCardHtml(j, c);
   const beam = rtBeam();
   const beams = planBeams(rt.plan);
-  const files = `<div class="field span-2"><label for="tps_rt">${esc(L('Файлы RT Plan и RT Dose (.dcm)', 'RT Plan and RT Dose files (.dcm)'))}</label><input type="file" id="tps_rt" data-tps-file="rt" accept=".dcm,application/dicom" multiple></div>`;
+  const files = `${srcSelectHtml()}<div class="field span-2"><label for="tps_rt">${esc(L('Файлы RT Plan и RT Dose (.dcm)', 'RT Plan and RT Dose files (.dcm)'))}</label><input type="file" id="tps_rt" data-tps-file="rt" accept=".dcm,application/dicom" multiple></div>`;
   const loaded = [rt.planFile ? `RT Plan: ${rt.planFile}` : L('RT Plan не загружен', 'RT Plan not loaded'), rt.doseFile ? `RT Dose: ${rt.doseFile}` : L('RT Dose не загружен', 'RT Dose not loaded')].join(' · ');
   let info = '';
   if (rt.plan && beam) {
@@ -424,7 +494,7 @@ function rtCardHtml(j, c) {
       ${[beam.geomError, ...pc.errors].filter(Boolean).map((t) => `<p class="jlink-st error">${esc(t)}</p>`).join('')}
       ${[...pc.warnings, kindWarn].filter(Boolean).map((t) => `<p class="jlink-st warn">${esc(t)}</p>`).join('')}`;
   }
-  const mu = rt.plan && rt.dose && beam && !beam.geomError ? muHtml(j, c, beam) : '';
+  const mu = rt.plan && rt.dose && beam && !beam.geomError ? muHtml(j, c, beam) + saveHtml(j, c, beam) : '';
   return `<section class="start-card plates-card"><h2><span class="step-no">2</span> ${esc(L('Расчёт системы планирования', 'Planning system calculation'))}</h2>
     <p class="sub-hint">${esc(L('Рассчитайте в системе поле на водном фантоме (гантри 0°, стол 0°, положение HFS) и выгрузите RT Plan и RT Dose. Файлы читаются только в этой вкладке браузера и никуда не отправляются; данные пациента из них не читаются.', 'Calculate the field on a water phantom in the system (gantry 0°, couch 0°, HFS position) and export RT Plan and RT Dose. The files are read only in this browser tab and are not sent anywhere; no patient data are read from them.'))}</p>
     <div class="grid">${files}</div><p class="tps-files"><small>${esc(loaded)}</small></p>${info}${mu}</section>`;
@@ -459,7 +529,7 @@ function measCardHtml(j, c) {
   return `<section class="start-card plates-card"><h2><span class="step-no">3</span> ${esc(L('Измерение', 'Measurement'))}</h2>
     <div class="grid">${sel}<div class="field span-2"><label for="tps_scan">${esc(L('Или файл сканера (MCC, SNCTXT, .sncxml, ASC, таблица)', 'Or a scanner file (MCC, SNCTXT, .sncxml, ASC, table)'))}</label><input type="file" id="tps_scan" data-tps-file="scan"></div></div>
     ${scan ? `<p class="tps-files"><small>${esc(L(`Файл сканера: ${scan.name}, кривых: ${scan.list.length}`, `Scanner file: ${scan.name}, curves: ${scan.list.length}`))}</small></p>` : ''}
-    ${m ? `<p class="sub-hint">${esc(L(`Сравнивается: ${axisName(m.axis)}${m.axis !== 'pdd' ? ` на глубине ${cm1(m.depthMm)} см` : ''}. Расчёт берётся по той же линии из RT Dose.`, `Compared: ${axisName(m.axis)}${m.axis !== 'pdd' ? ` at ${cm1(m.depthMm)} cm depth` : ''}. The calculation is taken along the same line from the RT Dose.`))}</p>` : ''}
+    ${m ? `<p class="sub-hint">${esc(L(`Сравнивается: ${axisName(m.axis)}${m.axis !== 'pdd' ? ` на глубине ${cm1(m.depthMm)} см` : ''}. ${fileMode() ? 'Расчёт — кривая СП той же линии.' : 'Расчёт берётся по той же линии из RT Dose.'}`, `Compared: ${axisName(m.axis)}${m.axis !== 'pdd' ? ` at ${cm1(m.depthMm)} cm depth` : ''}. ${fileMode() ? 'The calculation is the TPS curve of the same line.' : 'The calculation is taken along the same line from the RT Dose.'}`))}</p>` : ''}
     ${diff ? `<p class="jlink-st warn">${esc(L('РИП или поле измеренной кривой не совпадают с планом.', 'The SSD or field of the measured curve differ from the plan.'))}</p>` : ''}</section>`;
 }
 
@@ -486,7 +556,7 @@ function cmpCardHtml(j, c, now) {
     </div>`
     : '';
   let body = '';
-  if (!rt.plan || !rt.dose) body = `<p class="sub-hint">${esc(L('Загрузите RT Plan и RT Dose.', 'Load the RT Plan and RT Dose.'))}</p>`;
+  if (fileMode() ? !calcCurves(j, c).length : !rt.plan || !rt.dose) body = `<p class="sub-hint">${esc(draft.cCalcSrc === 'stored' ? L('Выберите кривую СП, сохранённую у системы.', 'Select a TPS curve stored with the system.') : fileMode() ? L('Загрузите файл кривой СП.', 'Load the TPS curve file.') : L('Загрузите RT Plan и RT Dose.', 'Load the RT Plan and RT Dose.'))}</p>`;
   else if (!m) body = `<p class="sub-hint">${esc(L('Выберите измеренную кривую.', 'Select a measured curve.'))}</p>`;
   else if (now.error || now.res?.error) body = `<p class="jlink-st error">${esc(now.error || now.res.error)}</p>`;
   else body = `<div class="tps-charts"><div class="chart-box" id="tps-cchart"></div><div class="chart-legend" id="tps-cchart-legend"></div><div class="chart-box" id="tps-cdiff"></div></div>${curveSummaryHtml(now.res)}`;
@@ -503,7 +573,7 @@ function shownCheckHtml(j, c) {
   const plan = g.plan ? [fin(g.plan.energy) ? `${fmt(g.plan.energy, 0)} ${testOf(x.test)?.kind === 'electron' ? L('МэВ', 'MeV') : L('МВ', 'MV')}` : '', g.plan.fieldCm ? fieldText(g.plan.fieldCm) : '', fin(g.plan.ssdCm) ? `${L('РИП', 'SSD')} ${fmt(g.plan.ssdCm, 1)}` : '', fin(g.plan.mu) ? `${fmt(g.plan.mu, 0)} ${L('МЕ', 'MU')}` : ''].filter(Boolean).join(', ') : '';
   const rows = (x.rows ?? []).map((r) => `<tr><td>${esc(r.label)}</td><td>${esc(REGIONS[r.region]?.name() ?? '')}</td><td class="v">${esc(fin(r.calc) ? fmt(r.calc, 2) : '—')}</td><td class="v">${esc(fin(r.meas) ? fmt(r.meas, 2) : '—')}</td><td class="v">${esc(fin(r.dev) ? devText(r.dev, r.region) : '∞')}</td></tr>`).join('');
   return `<section class="start-card plates-card tps-shown"><h2>${esc(L(`Записанная проверка ${x.test} от ${fmtDate(x.date)}`, `Recorded check ${x.test} of ${fmtDate(x.date)}`))} ${chip(checkStatus(x))}</h2>
-    <p class="sub-hint">${esc(`${axisName(g.axis)}${g.axis !== 'pdd' && fin(g.depthMm) ? `, ${L('глубина', 'depth')} ${cm1(g.depthMm)} ${L('см', 'cm')}` : ''}; ${L('измерение', 'measurement')} — ${src}${plan ? `; ${L('план', 'plan')}: ${plan}` : ''}; ${L('оценено точек', 'points evaluated')}: ${g.nPoints}`)}</p>
+    <p class="sub-hint">${esc(`${axisName(g.axis)}${g.axis !== 'pdd' && fin(g.depthMm) ? `, ${L('глубина', 'depth')} ${cm1(g.depthMm)} ${L('см', 'cm')}` : ''}; ${L('расчёт', 'calculation')} — ${g.calc?.kind === 'file' ? g.calc.text : 'RT Dose'}; ${L('измерение', 'measurement')} — ${src}${plan ? `; ${L('план', 'plan')}: ${plan}` : ''}; ${L('оценено точек', 'points evaluated')}: ${g.nPoints}`)}</p>
     ${curveSummaryHtml({ regions: (x.summary?.regions ?? []).map((r) => ({ ...r, deltaOk: fin(r.tol) && fin(r.delta) ? r.delta <= r.tol + 1e-9 : null })), status: x.summary?.status ?? 'none', skipped: g.skipped })}
     ${rows ? `<div class="table-wrap"><table class="factors"><thead><tr><th>${esc(L('Точка', 'Point'))}</th><th>${esc(L('Область', 'Region'))}</th><th class="v">${esc(L('Расчёт, %', 'Calculation, %'))}</th><th class="v">${esc(L('Измерение, %', 'Measurement, %'))}</th><th class="v"><span class="nocase">δ</span></th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
     ${x.notes ? `<p>${esc(x.notes)}</p>` : ''}
@@ -651,18 +721,61 @@ function readScanFile(file, kind) {
   reader.readAsText(file);
 }
 
+function readTpsCurveFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const r = tpsFileCurves(String(reader.result ?? ''), file.name);
+    if (r.error) return status(r.error);
+    tpsFile = { name: file.name, curves: r.curves, note: r.note };
+    draft.cCalc = '';
+    render();
+    status(L(`Файл кривой СП «${file.name}»: кривых — ${r.curves.length}.`, `TPS curve file “${file.name}”: ${r.curves.length} curves.`));
+  };
+  reader.onerror = () => status(L('Не удалось прочитать файл.', 'Could not read the file.'));
+  // плоскость Monaco — в однобайтовой кодировке (дата по-русски); числа и ключи — латиница
+  reader.readAsText(file, 'windows-1251');
+}
+
+function saveTpsCurves(depthCm) {
+  const j = getJournal();
+  const c = current(j, { curves: true });
+  const beam = rtBeam();
+  if (!c.tps || !c.alg || !c.beam || !beam || !rt.dose) return;
+  if (!(depthCm > 0)) return status(L('Укажите глубину профилей.', 'Enter the profile depth.'));
+  const lines = [['pdd', null], ['x', depthCm * 10], ['y', depthCm * 10]];
+  const inputs = [];
+  for (const [axis, depthMm] of lines) {
+    const cv = tpsCurve(rt.dose, beam, rt.plan.patientPosition, { axis, depthMm: depthMm ?? 100 });
+    if (cv.error) return status(cv.error);
+    inputs.push({ tpsId: c.tps.id, algId: c.alg.id, beamId: c.beam.beam.id, axis, depthMm, points: cv.points, plan: { energy: beam.energy, fieldCm: beam.fieldCm, ssdCm: beam.ssdCm, mu: beam.mu, fractions: rt.plan.fractions }, date: draft.date || today(), staff: draft.staff });
+  }
+  const dry = structuredClone(j);
+  for (const inp of inputs) {
+    const r = saveTpsCurve(dry, inp);
+    if (r.error) return status(r.error);
+  }
+  let replaced = 0;
+  updateJournal((jj) => {
+    for (const inp of inputs) if (saveTpsCurve(jj, inp).replaced) replaced++;
+    return jj;
+  }, 'tps');
+  status(L(`Кривые СП сохранены у системы: PDD и профили на ${fmt(depthCm, 1)} см${replaced ? `; заменено прежних той же версии — ${replaced}` : ''}.`, `TPS curves stored with the system: PDD and profiles at ${fmt(depthCm, 1)} cm${replaced ? `; replaced earlier ones of the same version: ${replaced}` : ''}.`) + saved());
+}
+
 function recordCurve() {
   const j = getJournal();
   const c = current(j, { curves: true });
   const now = curvesNow(j, c);
   if (!now?.res || now.res.error) return status(now?.res?.error || now?.error || L('Нет сравнения для записи.', 'Nothing to record.'));
   const m = now.m;
-  const calc = tpsCurve(rt.dose, now.beam, rt.plan.patientPosition, { axis: m.axis, depthMm: m.depthMm ?? 100 });
+  const calc = now.cc ? { points: now.cc.points } : tpsCurve(rt.dose, now.beam, rt.plan.patientPosition, { axis: m.axis, depthMm: m.depthMm ?? 100 });
   const input = {
     tpsId: draft.tpsId, algId: draft.algId, beamId: draft.beamId, test: draft.test, date: draft.date || today(), staff: draft.staff, notes: draft.notes, conditions: draft.conditions, verdict: draft.verdict, tol: draft.tol,
     calc: calc.points, meas: m.points, axis: m.axis, depthMm: m.depthMm, norm: normOf(m, c), high: draft.cHigh, fff: now.fff,
     source: { kind: m.src, text: m.src === 'file' ? `${scan?.name ?? ''}, ${m.label.replace(/^[^:]+:\s*/, '')}` : m.label.replace(/^[^:]+:\s*/, '') },
-    plan: { energy: now.beam.energy, fieldCm: now.beam.fieldCm, ssdCm: now.beam.ssdCm, mu: now.beam.mu },
+    plan: now.beam ? { energy: now.beam.energy, fieldCm: now.beam.fieldCm, ssdCm: now.beam.ssdCm, mu: now.beam.mu } : {},
+    calcSource: now.cc ? { kind: 'file', text: now.cc.stored ? `${L('кривая СП системы', 'stored TPS curve')}: ${now.cc.label}` : `${tpsFile.name}, ${now.cc.label}` } : { kind: 'rtdose', text: '' },
   };
   const dry = recordTpsCurveCheck(structuredClone(j), input);
   if (dry.error) return status(dry.error);
@@ -712,6 +825,15 @@ function render() {
         return jj;
       }, 'tps');
       status(err || L('Система планирования удалена.', 'The planning system has been deleted.') + saved());
+    });
+  }
+  for (const btn of root.querySelectorAll('[data-tps-curve-del]')) {
+    armButton(btn, btn.textContent, () => L('Удалить кривую СП?', 'Delete the TPS curve?'), () => {
+      updateJournal((jj) => {
+        removeTpsCurve(jj, btn.dataset.tps, btn.dataset.tpsCurveDel);
+        return jj;
+      }, 'tps');
+      status(L('Кривая СП удалена.', 'The TPS curve has been deleted.') + saved());
     });
   }
   for (const btn of root.querySelectorAll('[data-tps-check-del]')) {
@@ -875,6 +997,10 @@ export function initTps() {
       readRtFiles(t.files);
       return;
     }
+    if (t.dataset.tpsFile === 'tpsfile') {
+      readTpsCurveFile(t.files?.[0]);
+      return;
+    }
     if (t.dataset.tpsFile === 'scan') {
       readScanFile(t.files?.[0], current(getJournal(), { curves: true }).beam?.kind ?? 'photon');
       return;
@@ -984,6 +1110,8 @@ export function initTps() {
         addAlgorithm(jj, b.dataset.tps, next);
         return jj;
       }, 'tps');
+    } else if (a === 'save-tps') {
+      saveTpsCurves(Number(b.dataset.depth));
     } else if (a === 'record-curve') {
       recordCurve();
     } else if (a === 'shown-close') {

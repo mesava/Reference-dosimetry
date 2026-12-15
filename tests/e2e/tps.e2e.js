@@ -196,6 +196,18 @@ test('кривые из RT Dose: RT Plan + RT Dose, PDD из файла, зап�
   assert.equal(j.tpsChecks[0].curve.axis, 'pdd');
   assert.equal(j.tpsChecks[0].summary.status, 'pass');
   assert.ok(j.tpsChecks[0].rows.length < 10, 'кривые в журнал не пишутся');
+  // кривые СП — у системы (не базой ускорителя): сохранить, сравнить без DICOM, увидеть в карточке системы
+  await page.click('button[data-tps-act="save-tps"]');
+  await page.waitForFunction(() => /Кривые СП сохранены у системы/.test(document.getElementById('tps-status').textContent));
+  const js = await journalOf(page);
+  assert.deepEqual(js.tpsSystems[0].curves.map((c) => c.key), ['pdd@90@10x10', 'x@100@10x10@s90', 'y@100@10x10@s90']);
+  assert.equal(js.machines[0].beams[0].scanBase, undefined, 'базы ускорителя не тронуты');
+  await page.selectOption('#tps_csrc', 'stored');
+  await page.waitForSelector('#tps_ccurve');
+  await page.waitForSelector('#tps-cchart svg');
+  assert.match(await page.locator('.tps-result').innerText(), /в допуске/);
+  await page.selectOption('#tps_csrc', 'rt');
+  await page.waitForSelector('.tps-mu');
   // доза на МЕ → тест 5.1, измерение — из калибровки
   await page.click('button[data-tps-act="to51"]');
   await page.waitForSelector('.tps-rows');
@@ -206,5 +218,8 @@ test('кривые из RT Dose: RT Plan + RT Dose, PDD из файла, зап�
   await page.click('button[data-tps-open]');
   await page.waitForSelector('.tps-shown');
   assert.match(await page.locator('.tps-shown').innerText(), /Записанная проверка 5\.4/);
+  await page.click('#tps-root .kv-pages a[data-goto="tps"]');
+  await page.waitForSelector('table.tps-curves');
+  assert.equal(await page.locator('table.tps-curves tbody tr').count(), 3);
   assert.deepEqual(errors, []);
 });

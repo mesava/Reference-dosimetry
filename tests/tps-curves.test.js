@@ -3,7 +3,7 @@
 // Сетки дозы и планы — синтетические (без файлов пациентов и производителей).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { tpsCurve, dosePerMu, compareTpsCurve, curveRegions, profileEdges, keyRows, recordTpsCurveCheck, pairCheck, planBeams, isCurveTest } from '../src/core/tps-curves.js';
+import { tpsCurve, dosePerMu, compareTpsCurve, curveRegions, profileEdges, keyRows, recordTpsCurveCheck, pairCheck, planBeams, isCurveTest, parseMonacoPlane, tpsFileCurves, saveTpsCurve, removeTpsCurve, tpsCurvesOf, unpackGy, tpsCurveKey } from '../src/core/tps-curves.js';
 import { registry, addTps, setTpsBeam } from '../src/core/tps.js';
 import { normalizeJournal, newJournal } from '../src/core/journal.js';
 
@@ -142,4 +142,54 @@ test('запись проверки по кривой: итог по облас�
   const n = normalizeJournal(JSON.parse(JSON.stringify(j)));
   assert.equal(n.tpsChecks.find((c) => c.curve?.axis === 'pdd').curve.nPoints, b.record.curve.nPoints);
   assert.ok(keyRows(compareTpsCurve('5.4', calc, calc, { axis: 'x' }), 'x').some((r) => /ось|axis/.test(r.label)));
+});
+
+test('кривая СП файлом: корональная плоскость Monaco .4 — профили X и Y через ось; таблица — линия не указана', () => {
+  const rows = [];
+  for (let v = 20; v >= -20; v -= 1) {
+    const r = [];
+    for (let x = -30; x <= 30; x += 1) r.push((100 * profModel(x * 2) * profModel(v * 2)).toFixed(1));
+    rows.push(r.join(','));
+  }
+  const text = ['0001108e', 'DateTime,15 декабря 2026 г.,10:00:00 DocNum,1.0', 'PatientID,Phantom', 'PlaneDesc,C:  0.00 cm', 'DoseUnits, cGy, (100%) , -1.0 cGy, Abs', 'Upperleft,-30.0,20.0', 'DosePtsxy,61,41', 'DoseResmm,1.0', ...rows].join('\r\n');
+  const pl = parseMonacoPlane(text);
+  assert.equal(pl.plane, 'C');
+  assert.equal(pl.units, 'cGy');
+  assert.equal(pl.x[0], -30);
+  assert.equal(pl.v[0], 20);
+  const r = tpsFileCurves(text, 'QA.4');
+  assert.deepEqual(r.curves.map((c) => c.axis), ['x', 'y']);
+  near(r.curves[0].points.find((p) => p.x === 0).y, 100 * profModel(0) ** 2, 0.06);
+  assert.equal(r.curves[1].points[0].x, -20, 'вдоль — по возрастанию');
+  assert.match(r.note, /Глубину плоскости файл не хранит/);
+  assert.ok(tpsFileCurves(text.replace('PlaneDesc,C:', 'PlaneDesc,T:'), 'QA.4').error, 'поперечная плоскость — не профили X/Y');
+  assert.ok(parseMonacoPlane(text.split('\r\n').slice(0, 20).join('\r\n')).error, 'обрезанная матрица — ошибка');
+  const t = tpsFileCurves('0\t50\n10\t80\n20\t100\n50\t90\n100\t70\n150\t50', 'pdd.txt');
+  assert.equal(t.curves[0].axis, '', 'у таблицы линия берётся от измерения');
+});
+
+test('кривые СП у системы: отдельно от баз ускорителя, своя на версию системы, сравнение без DICOM', () => {
+  const j = normalizeJournal({ ...newJournal(), machines: [{ id: 'm1', name: 'Versa HD', kind: 'linac', beams: [{ id: 'b6', name: '6 МВ', kind: 'photon', form: {} }] }] });
+  const s = addTps(j, { product: 'monaco' });
+  s.version = '6.1.4';
+  setTpsBeam(j, s.id, 'b6', true);
+  const px = tpsCurve(G, beam, 'HFS', { axis: 'x', depthMm: 100 }).points;
+  const base = { tpsId: s.id, algId: s.algorithms[0].id, beamId: 'b6', axis: 'x', depthMm: 100, points: px, plan: { energy: 6, fieldCm: [10, 10], ssdCm: 90, mu: 100 }, date: '2026-12-15' };
+  const a = saveTpsCurve(j, base);
+  assert.equal(a.record.key, tpsCurveKey('x', 100, [10, 10], 90));
+  assert.equal(a.record.key, 'x@100@10x10@s90', 'ключ — как у баз листа «PDD и профили»');
+  assert.equal(saveTpsCurve(j, base).replaced, true, 'та же версия — замена');
+  s.version = '6.2';
+  assert.equal(saveTpsCurve(j, base).replaced, false, 'новая версия — своя кривая, прежняя остаётся');
+  assert.equal(tpsCurvesOf(j, s.id).length, 2);
+  assert.equal(j.machines[0].beams[0].scanBase, undefined, 'базы ускорителя не тронуты');
+  const back = unpackGy(a.record.curve);
+  near(back.find((p) => p.x === 0).y, px.find((p) => p.x === 0).y, 1e-5);
+  assert.equal(compareTpsCurve('5.4', back, px, { axis: 'x' }).status, 'pass');
+  const n = normalizeJournal(JSON.parse(JSON.stringify(j)));
+  assert.equal(n.tpsSystems[0].curves.length, 2, 'кривые переживают файл журнала');
+  removeTpsCurve(j, s.id, a.record.id);
+  assert.equal(tpsCurvesOf(j, s.id).length, 1);
+  assert.ok(saveTpsCurve(j, { ...base, beamId: 'zz' }).error);
+  assert.ok(saveTpsCurve(j, { ...base, points: px.slice(0, 3) }).error);
 });
