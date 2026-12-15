@@ -1,9 +1,11 @@
 // Раздел «Система планирования» (0.92.0): пункт главного меню, карточка системы (алгоритмы, пучки), реестр тестов AAPM
 // MPPG 5.b, тест 5.1 с дозой на МЕ из калибровки журнала, тест 5.4 с областями (высокая доза, полутень, хвост), запись в
-// журнал, «не применимо», решение физика с основанием, английский интерфейс, меню на телефоне.
+// журнал, «не применимо», решение физика с основанием, английский интерфейс, меню на телефоне. С 0.93.0 — лист «Кривые
+// из RT Dose»: синтетические RT Plan и RT Dose, PDD из файла, области MPPG 5.b, запись, доза на МЕ в тест 5.1.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, launch, openPage } from './helpers.js';
+import { rtPlan, rtDose, pddTable } from '../dicom-synth.js';
 
 let server;
 let browser;
@@ -46,7 +48,7 @@ test('система планирования: карточка, реестр, 5
   await page.click('.modules a[data-module="tps"]');
   await page.waitForSelector('#tps-root .kv-pages');
   assert.match(await page.title(), /Система планирования — проверка модели/);
-  assert.deepEqual(norm(await page.locator('#tps-root .kv-pages a').allInnerTexts()), ['Системы', 'Реестр тестов', 'Сравнение в точках']);
+  assert.deepEqual(norm(await page.locator('#tps-root .kv-pages a').allInnerTexts()), ['Системы', 'Реестр тестов', 'Сравнение в точках', 'Кривые из RT Dose']);
 
   // система Monaco: XVMC по умолчанию, добавить Collapsed Cone, отметить пучки (⁶⁰Co в списке нет)
   await page.click('button[data-tps-act="add"][data-product="monaco"]');
@@ -157,5 +159,52 @@ test('система планирования: меню на телефоне и
   await page.click('.modules a[data-module="tps"]');
   await page.waitForSelector('#tps-root');
   assert.match(await page.locator('#tps-root').innerText(), /Нужен ускоритель с пучками фотонов или электронов/);
+  assert.deepEqual(errors, []);
+});
+
+test('кривые из RT Dose: RT Plan + RT Dose, PDD из файла, запись в журнал, доза на МЕ в тест 5.1', async () => {
+  const { page, errors } = await openPage(browser);
+  const j0 = { ...JOURNAL, tpsSystems: [{ id: 't1', product: 'monaco', version: '6.1.4', algorithms: [{ id: 'a1', algo: 'xvmc', grid: '4' }], beams: ['b6', 'e6'] }] };
+  j0.sessions = [{ id: 's1', machineId: 'm1', date: '2026-12-01', mode: 'cal', protocol: 'trs', beams: [{ beamId: 'b6', include: true, summary: { ok: true, DperMU: 1.002, DmaxPerMU: 1.49, at: 'zref', ksRaw: 1.002, kpolRaw: 1 } }] }];
+  await seed(page, j0);
+  await page.goto(`${server.url}/index.html#tps/curves`);
+  await page.waitForSelector('#tps_rt');
+  assert.match(await page.locator('#tps-root').innerText(), /Загрузите RT Plan и RT Dose/);
+  // только тесты, проверяемые кривыми
+  const tests = await page.locator('#tps_test option').evaluateAll((o) => o.map((x) => x.value));
+  assert.deepEqual(tests, ['5.3', '5.4', '5.5', '5.6', '5.7', '5.8', '5.9']);
+  await page.selectOption('#tps_test', '5.4');
+  await page.setInputFiles('#tps_rt', [
+    { name: 'QA.dcm', mimeType: 'application/dicom', buffer: Buffer.from(rtPlan()) },
+    { name: 'QA_Dose.dcm', mimeType: 'application/dicom', buffer: Buffer.from(rtDose()) },
+  ]);
+  await page.waitForSelector('table.tps-plan');
+  const planText = await page.locator('table.tps-plan').innerText();
+  assert.match(planText, /поле 10×10 см/);
+  assert.match(planText, /РИП 90,0 см/);
+  assert.match(await page.locator('.tps-mu').innerText(), /1,0000 сГр\/МЕ/);
+  // базы у пучка нет — PDD из файла (две колонки), на 2 % выше расчёта: после нормировки на 10 см — в допуске
+  await page.setInputFiles('#tps_scan', { name: 'PDD 10x10.txt', mimeType: 'text/plain', buffer: Buffer.from(pddTable(1.02)) });
+  await page.waitForSelector('#tps-cchart svg');
+  assert.match(await page.locator('.tps-result').innerText(), /в допуске/);
+  assert.match(await page.locator('#tps-root').innerText(), /область нарастания/);
+  await page.fill('#tps_staff', 'Иванов И. И.');
+  await page.click('button[data-tps-act="record-curve"]');
+  await page.waitForFunction(() => /по кривой записана/.test(document.getElementById('tps-status').textContent));
+  const j = await journalOf(page);
+  assert.equal(j.tpsChecks.length, 1);
+  assert.equal(j.tpsChecks[0].curve.axis, 'pdd');
+  assert.equal(j.tpsChecks[0].summary.status, 'pass');
+  assert.ok(j.tpsChecks[0].rows.length < 10, 'кривые в журнал не пишутся');
+  // доза на МЕ → тест 5.1, измерение — из калибровки
+  await page.click('button[data-tps-act="to51"]');
+  await page.waitForSelector('.tps-rows');
+  assert.equal(await page.locator('#tps_test').inputValue(), '5.1');
+  assert.equal(await page.locator('.tps-rows input[data-row="0"][data-f="calc"]').inputValue(), '1,0000');
+  assert.equal(await page.locator('.tps-rows input[data-row="0"][data-f="meas"]').inputValue(), '1,0020');
+  // открыть запись по кривой из списка
+  await page.click('button[data-tps-open]');
+  await page.waitForSelector('.tps-shown');
+  assert.match(await page.locator('.tps-shown').innerText(), /Записанная проверка 5\.4/);
   assert.deepEqual(errors, []);
 });

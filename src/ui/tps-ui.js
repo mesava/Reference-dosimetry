@@ -1,6 +1,8 @@
 // Раздел «Система планирования» (пункт главного меню, с 0.92.0): листы «Системы» (#tps — карточка системы планирования:
 // продукт, версия, алгоритмы, пучки), «Реестр тестов» (#tps/registry — тесты AAPM MPPG 5.b по алгоритму и пучку) и
-// «Сравнение в точках» (#tps/points — расчёт СП против измерения, δ и Δ по IAEA TRS-430). Расчёт — core/tps.js;
+// «Сравнение в точках» (#tps/points — расчёт СП против измерения, δ и Δ по IAEA TRS-430), «Кривые из RT Dose»
+// (#tps/curves, с 0.93.0 — кривая расчёта из DICOM RT Dose против файла сканера или базы пучка по областям MPPG 5.b,
+// доза на МЕ для 5.1 и 8.1). Расчёт — core/tps.js и core/tps-curves.js;
 // системы и проверки — в журнале (j.tpsSystems, j.tpsChecks), черновик листа — в этом браузере.
 import { L } from '../core/i18n.js';
 import {
@@ -8,6 +10,11 @@ import {
   addTps, updateTps, removeTps, addAlgorithm, updateAlgorithm, removeAlgorithm, setTpsBeam, tpsCandidateBeams, tpsBeams, tpsOf, algOf, tpsText,
   registry, cellKey, setNotApplicable, recordTpsCheck, removeTpsCheck, MPPG,
 } from '../core/tps.js';
+import { CURVE_TESTS, isCurveTest, readDicomFile, doseInfo, planBeams, pairCheck, tpsCurve, dosePerMu, depthOfMax, compareTpsCurve, recordTpsCurveCheck, SKIP_REASONS, TAIL_MM } from '../core/tps-curves.js';
+import { parseMeasurement } from '../core/bd-import.js';
+import { pddCurves, curveLabel, depthBasesOf, pddKeyText, parsePddKey, unpackCurve } from '../core/depth-dose.js';
+import { profileCurves, profileBasesOf, parseProfileKey, profileAxisText } from '../core/scan-profile.js';
+import { scatterChart, legendSwatch } from './chart.js';
 import { isRetired } from '../core/journal.js';
 import { parseNumber } from '../core/units.js';
 import { $, esc, fmt, fmtSigned, today, armButton } from './common.js';
@@ -17,9 +24,9 @@ import { fmtDate } from './journal-common.js';
 import { tpsTip } from './tps-tips.js';
 
 const KEY = 'reference-dosimetry.tps';
-const SHEETS = ['systems', 'registry', 'points'];
+const SHEETS = ['systems', 'registry', 'points', 'curves'];
 const emptyRow = () => ({ label: '', region: '', calc: '', meas: '' });
-const DRAFT = { tpsId: '', algId: '', beamId: '', test: '5.1', date: '', staff: '', notes: '', conditions: '', norm: '', tol: {}, rows: [emptyRow(), emptyRow(), emptyRow()], verdict: '', naReason: '', stash: {} };
+const DRAFT = { tpsId: '', algId: '', beamId: '', test: '5.1', date: '', staff: '', notes: '', conditions: '', norm: '', tol: {}, rows: [emptyRow(), emptyRow(), emptyRow()], verdict: '', naReason: '', stash: {}, cMeas: '', cNormMode: '', cNormAt: '', cHigh: 'high1', cMuDepth: '' };
 let draft = structuredClone(DRAFT);
 let sheet = 'systems';
 let statusEl = null;
@@ -68,7 +75,7 @@ const chip = (st) => {
 };
 
 /** Текущий выбор: система, алгоритм, пучок, тест (недоступные заменяются первыми подходящими). */
-function current(j) {
+function current(j, { curves = false } = {}) {
   const systems = j.tpsSystems ?? [];
   const tps = systems.find((s) => s.id === draft.tpsId) ?? systems.find((s) => !isRetired(s)) ?? systems[0] ?? null;
   const algs = tps?.algorithms ?? [];
@@ -76,7 +83,7 @@ function current(j) {
   const kinds = ALGORITHMS[alg?.algo]?.kinds ?? [];
   const beams = tps ? tpsBeams(j, tps).filter((b) => kinds.includes(b.kind)) : [];
   const beam = beams.find((b) => b.beam.id === draft.beamId) ?? beams[0] ?? null;
-  const tests = beam ? testsFor(beam.kind) : [];
+  const tests = beam ? testsFor(beam.kind).filter((t) => !curves || isCurveTest(t.id)) : [];
   const test = tests.find((t) => t.id === draft.test) ?? tests[0] ?? null;
   draft.tpsId = tps?.id ?? '';
   draft.algId = alg?.id ?? '';
@@ -90,6 +97,7 @@ function sheetsNav() {
     ['systems', 'tps', L('Системы', 'Systems')],
     ['registry', 'tps/registry', L('Реестр тестов', 'Test registry')],
     ['points', 'tps/points', L('Сравнение в точках', 'Point comparison')],
+    ['curves', 'tps/curves', L('Кривые из RT Dose', 'Curves from RT Dose')],
   ];
   return `<nav class="kv-pages" aria-label="${esc(L('Листы раздела', 'Section sheets'))}">${items.map(([k, to, t]) => `<a href="#${to}" data-goto="${to}" data-state="none"${k === sheet ? ' aria-current="page"' : ''}>${esc(t)}</a>`).join('')}</nav>`;
 }
@@ -222,9 +230,9 @@ function calcNow(c) {
   return compareTps(c.test.id, draft.rows, { norm: draft.norm, tol: draft.tol });
 }
 
-function tolFieldsHtml(t) {
+function tolFieldsHtml(t, { noNorm = false } = {}) {
   const regs = regionsOf(t);
-  const needNorm = regs.some((r) => REGIONS[r].how === 'norm');
+  const needNorm = !noNorm && regs.some((r) => REGIONS[r].how === 'norm');
   return `<div class="grid tps-tols">${regs
     .map((r) => `<div class="field"><label for="tps_tol_${r}"><span${tpsTip(r === 'red' ? 'red' : 'tol')}>${esc(`${L('Допуск', 'Tolerance')}: ${REGIONS[r].name()}`)}${unitOf(r) ? `, ${esc(unitOf(r))}` : ''}</span></label><input type="text" class="num" inputmode="decimal" id="tps_tol_${r}" data-tol="${r}" value="${esc(draft.tol?.[r] ?? '')}" placeholder="${esc(fin(t.regions[r]) ? tolNum(t.regions[r]) : L('задайте', 'set it'))}"></div>`)
     .join('')}${needNorm ? `<div class="field"><label for="tps_norm"><span${tpsTip('norm')}>${esc(L('Доза нормировки (на оси или максимум поля)', 'Normalization dose (on the axis or field maximum)'))}</span></label><input type="text" class="num" inputmode="decimal" id="tps_norm" data-d="norm" value="${esc(draft.norm)}"></div>` : ''}</div>`;
@@ -321,12 +329,350 @@ function checksHtml(j, c, n) {
     .map((x) => {
       const st = checkStatus(x);
       const deltas = (x.summary?.regions ?? []).map((g) => (fin(g.delta) ? `Δ ${fmt(g.delta, 2)}` : '')).filter(Boolean).join(', ');
-      return `<tr${x.tpsId === c.tps.id && x.algId === c.alg?.id && x.beamId === c.beam?.beam.id && x.test === c.test?.id ? ' class="current"' : ''}><td>${esc(fmtDate(x.date))}</td><td>${esc(algoText(algOf(c.tps, x.algId)))}</td><td>${esc(beamName(x.beamId))}</td><td><b>${esc(x.test)}</b></td><td class="v">${x.rows?.length || '—'}</td><td>${chip(st === 'none' ? 'none' : st)}${x.verdict ? ` <small>${esc(x.verdict === 'accept' ? L('решение физика', 'physicist decision') : L('не принято физиком', 'rejected by the physicist'))}</small>` : ''}${deltas ? ` <small class="muted">${esc(deltas)}</small>` : ''}</td><td>${esc(x.staff || '')}</td><td class="tps-acts"><button type="button" class="link-btn" data-tps-open="${esc(x.id)}">${esc(L('Открыть', 'Open'))}</button> <button type="button" class="link-btn" data-tps-check-del="${esc(x.id)}">${esc(L('Удалить', 'Delete'))}</button></td></tr>`;
+      return `<tr${x.tpsId === c.tps.id && x.algId === c.alg?.id && x.beamId === c.beam?.beam.id && x.test === c.test?.id ? ' class="current"' : ''}><td>${esc(fmtDate(x.date))}</td><td>${esc(algoText(algOf(c.tps, x.algId)))}</td><td>${esc(beamName(x.beamId))}</td><td><b>${esc(x.test)}</b></td><td class="v">${x.curve ? x.curve.nPoints : x.rows?.length || '—'}</td><td>${chip(st === 'none' ? 'none' : st)}${x.verdict ? ` <small>${esc(x.verdict === 'accept' ? L('решение физика', 'physicist decision') : L('не принято физиком', 'rejected by the physicist'))}</small>` : ''}${deltas ? ` <small class="muted">${esc(deltas)}</small>` : ''}</td><td>${esc(x.staff || '')}</td><td class="tps-acts"><button type="button" class="link-btn" data-tps-open="${esc(x.id)}">${esc(L('Открыть', 'Open'))}</button> <button type="button" class="link-btn" data-tps-check-del="${esc(x.id)}">${esc(L('Удалить', 'Delete'))}</button></td></tr>`;
     })
     .join('');
   return `<section class="start-card plates-card"><h2><span class="step-no">${n}</span> ${esc(L('Проверки этой системы в журнале', 'Checks of this system in the journal'))}</h2>
     <div class="table-wrap"><table class="factors tps-checks"><thead><tr><th>${esc(L('Дата', 'Date'))}</th><th>${esc(L('Алгоритм', 'Algorithm'))}</th><th>${esc(L('Пучок', 'Beam'))}</th><th>${esc(L('Тест', 'Test'))}</th><th class="v">${esc(L('Точек', 'Points'))}</th><th>${esc(L('Итог', 'Result'))}</th><th>${esc(L('Сотрудники', 'Staff'))}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
     ${list.length > shown.length ? `<p class="sub-hint">${esc(L(`Показаны последние ${shown.length} из ${list.length}.`, `The last ${shown.length} of ${list.length} are shown.`))}</p>` : ''}</section>`;
+}
+
+// ------------------------------------------------------------ лист «Кривые из RT Dose» (с 0.93.0)
+// RT Plan и RT Dose, файл сканера — только в памяти страницы: в журнал идут итог по областям, опорные точки и условия
+let rt = { plan: null, dose: null, planFile: '', doseFile: '', beamNo: null };
+let scan = null;
+let shownCheck = '';
+
+const cm1 = (mm) => fmt(mm / 10, Math.abs(mm / 10 - Math.round(mm / 10)) < 1e-9 ? 0 : 1);
+const fieldText = (f) => (Array.isArray(f) && fin(f[0]) ? `${fmt(f[0], f[0] % 1 ? 1 : 0)}×${fmt(f[1] ?? f[0], (f[1] ?? f[0]) % 1 ? 1 : 0)} ${L('см', 'cm')}` : '—');
+const axisName = (a) => (a === 'pdd' ? L('PDD по оси', 'PDD on the axis') : `${L('профиль', 'profile')} ${profileAxisText(a)}`);
+const profKeyText = (key) => {
+  const { axis, depthMm, fieldCm, wedge, ssdCm } = parseProfileKey(key);
+  return [profileAxisText(axis), `${L('глубина', 'depth')} ${fin(depthMm) ? `${cm1(depthMm)} ${L('см', 'cm')}` : '?'}`, fieldCm ? `${L('поле', 'field')} ${fieldText(fieldCm)}` : '', wedge ? `${L('клин', 'wedge')} ${wedge}°` : '', ssdCm != null ? `${L('РИП', 'SSD')} ${fmt(ssdCm, 0)} ${L('см', 'cm')}` : ''].filter(Boolean).join(', ');
+};
+
+function rtBeam() {
+  const beams = planBeams(rt.plan);
+  return beams.find((b) => b.number === rt.beamNo) ?? beams[0] ?? null;
+}
+
+/** Измеренные кривые для сравнения: базы пучка листа «PDD и профили» и кривые загруженного файла сканера. */
+function measList(j, c) {
+  const out = [];
+  const beamId = c.beam?.beam.id;
+  if (beamId) {
+    for (const [key, b] of Object.entries(depthBasesOf(j, beamId))) {
+      const k = parsePddKey(key);
+      out.push({ id: `b:${key}`, src: 'base', axis: 'pdd', depthMm: null, points: unpackCurve(b.curve), ssdCm: k.ssdCm, fieldCm: k.fieldCm, label: `${L('база', 'baseline')} PDD: ${pddKeyText(key)} (${fmtDate(b.date)})` });
+    }
+    for (const [key, b] of Object.entries(profileBasesOf(j, beamId))) {
+      const k = parseProfileKey(key);
+      if (k.axis !== 'x' && k.axis !== 'y') continue;
+      out.push({ id: `b:${key}`, src: 'base', axis: k.axis, depthMm: k.depthMm, points: unpackCurve(b.curve), ssdCm: k.ssdCm, fieldCm: k.fieldCm, label: `${L('база', 'baseline')}: ${profKeyText(key)} (${fmtDate(b.date)})` });
+    }
+  }
+  for (const x of scan?.list ?? []) out.push(x);
+  return out;
+}
+
+/** Кривая, совпадающая с планом по РИП и полю (±0,5 см), — по умолчанию. */
+function pickMeas(list, beam) {
+  const cur = list.find((x) => x.id === draft.cMeas);
+  if (cur) return cur;
+  const near = (a, b) => fin(a) && fin(b) && Math.abs(a - b) <= 0.5;
+  const match = (x) => beam && near(x.ssdCm, beam.ssdCm) && near(x.fieldCm?.[0], beam.fieldCm?.[0]) && near(x.fieldCm?.[1], beam.fieldCm?.[1]);
+  const best = list.find((x) => x.src === 'file' && match(x)) ?? list.find((x) => match(x)) ?? list.find((x) => x.src === 'file') ?? list[0] ?? null;
+  draft.cMeas = best?.id ?? '';
+  return best;
+}
+
+function normOf(m, c) {
+  const electron = c.beam?.kind === 'electron';
+  const mode = draft.cNormMode || (m.axis === 'pdd' && electron ? 'max' : 'at');
+  const at = parseNumber(draft.cNormAt);
+  return { mode, at: fin(at) ? at * 10 : m.axis === 'pdd' ? 100 : 0 };
+}
+
+function curvesNow(j, c) {
+  const beam = rtBeam();
+  if (!rt.plan || !rt.dose || !beam || !c.test) return null;
+  const list = measList(j, c);
+  const m = pickMeas(list, beam);
+  if (!m) return null;
+  const calc = tpsCurve(rt.dose, beam, rt.plan.patientPosition, { axis: m.axis, depthMm: m.depthMm ?? 100 });
+  if (calc.error) return { m, error: calc.error };
+  const fff = c.beam?.kind === 'photon' && (!!c.beam.beam.form?.meta_fff || !!beam.fff);
+  const res = compareTpsCurve(c.test.id, calc.points, m.points, { axis: m.axis, norm: normOf(m, c), tol: draft.tol, high: draft.cHigh, fff });
+  return { m, beam, fff, res };
+}
+
+function rtCardHtml(j, c) {
+  const beam = rtBeam();
+  const beams = planBeams(rt.plan);
+  const files = `<div class="field span-2"><label for="tps_rt">${esc(L('Файлы RT Plan и RT Dose (.dcm)', 'RT Plan and RT Dose files (.dcm)'))}</label><input type="file" id="tps_rt" data-tps-file="rt" accept=".dcm,application/dicom" multiple></div>`;
+  const loaded = [rt.planFile ? `RT Plan: ${rt.planFile}` : L('RT Plan не загружен', 'RT Plan not loaded'), rt.doseFile ? `RT Dose: ${rt.doseFile}` : L('RT Dose не загружен', 'RT Dose not loaded')].join(' · ');
+  let info = '';
+  if (rt.plan && beam) {
+    const pc = pairCheck(rt.plan, rt.dose, beam.number);
+    const kindWarn = c.beam && beam.kind !== c.beam.kind ? L(`Пучок плана — ${beam.kind === 'electron' ? 'электроны' : 'фотоны'}, а выбран пучок журнала другого вида.`, `The plan beam is ${beam.kind === 'electron' ? 'electrons' : 'photons'}, but a journal beam of another type is selected.`) : '';
+    const di = rt.dose ? doseInfo(rt.dose) : null;
+    info = `${beams.length > 1 ? `<div class="grid"><div class="field span-2"><label for="tps_rtbeam">${esc(L('Пучок плана', 'Plan beam'))}</label><select id="tps_rtbeam" data-c="beamNo">${beams.map((b) => opt(b.number, `№ ${b.number} ${b.name}`, beam.number)).join('')}</select></div></div>` : ''}
+      <table class="factors tps-plan"><tbody>
+        <tr><th>${esc(L('Пучок', 'Beam'))}</th><td>${esc(`${fmt(beam.energy, 0)} ${beam.kind === 'electron' ? L('МэВ', 'MeV') : L('МВ', 'MV')}${beam.fff ? ` ${L('БВФ', 'FFF')}` : ''}`)}, ${esc(L('поле', 'field'))} ${esc(fieldText(beam.fieldCm))}${beam.applicator ? `, ${esc(L('аппликатор', 'applicator'))} ${esc(beam.applicator)}` : ''}, ${esc(L('РИП', 'SSD'))} ${esc(fin(beam.ssdCm) ? `${fmt(beam.ssdCm, 1)} ${L('см', 'cm')}` : '—')}, ${esc(fin(beam.mu) ? `${fmt(beam.mu, 1)} ${L('МЕ', 'MU')}` : '')}${rt.plan.fractions > 1 ? esc(L(`, фракций ${rt.plan.fractions}`, `, ${rt.plan.fractions} fractions`)) : ''}</td></tr>
+        ${di ? `<tr><th>RT Dose</th><td>${esc(L(`сетка ${fmt(di.dx, 1)} × ${fmt(di.dy, 1)} × ${fmt(di.dz, 1)} мм, ${di.cols}×${di.rows}×${di.frames}, максимум ${fmt(di.max, 3)} ${di.units === 'GY' ? 'Гр' : di.units}`, `grid ${fmt(di.dx, 1)} × ${fmt(di.dy, 1)} × ${fmt(di.dz, 1)} mm, ${di.cols}×${di.rows}×${di.frames}, maximum ${fmt(di.max, 3)} ${di.units === 'GY' ? 'Gy' : di.units}`))}</td></tr>` : ''}
+      </tbody></table>
+      ${[beam.geomError, ...pc.errors].filter(Boolean).map((t) => `<p class="jlink-st error">${esc(t)}</p>`).join('')}
+      ${[...pc.warnings, kindWarn].filter(Boolean).map((t) => `<p class="jlink-st warn">${esc(t)}</p>`).join('')}`;
+  }
+  const mu = rt.plan && rt.dose && beam && !beam.geomError ? muHtml(j, c, beam) : '';
+  return `<section class="start-card plates-card"><h2><span class="step-no">2</span> ${esc(L('Расчёт системы планирования', 'Planning system calculation'))}</h2>
+    <p class="sub-hint">${esc(L('Рассчитайте в системе поле на водном фантоме (гантри 0°, стол 0°, положение HFS) и выгрузите RT Plan и RT Dose. Файлы читаются только в этой вкладке браузера и никуда не отправляются; данные пациента из них не читаются.', 'Calculate the field on a water phantom in the system (gantry 0°, couch 0°, HFS position) and export RT Plan and RT Dose. The files are read only in this browser tab and are not sent anywhere; no patient data are read from them.'))}</p>
+    <div class="grid">${files}</div><p class="tps-files"><small>${esc(loaded)}</small></p>${info}${mu}</section>`;
+}
+
+/** Доза на МЕ из RT Dose — для тестов 5.1 и 8.1 листа «Сравнение в точках». */
+function muHtml(j, c, beam) {
+  const electron = beam.kind === 'electron';
+  let depth = parseNumber(draft.cMuDepth);
+  if (!fin(depth)) {
+    const pdd = electron ? tpsCurve(rt.dose, beam, rt.plan.patientPosition, { axis: 'pdd' }) : null;
+    depth = electron ? (fin(depthOfMax(pdd?.points)) ? depthOfMax(pdd.points) / 10 : 2) : 10;
+  }
+  const r = dosePerMu(rt.dose, rt.plan, beam, depth * 10);
+  const test = electron ? '8.1' : '5.1';
+  const val = r.error ? `<span class="st-out">${esc(r.error)}</span>` : `<b>${esc(fmt(r.cGyPerMu, 4))}</b> ${esc(L('сГр/МЕ', 'cGy/MU'))} <small class="muted">(${esc(L(`D = ${fmt(r.gy, 4)} Гр, ${fmt(r.mu, 1)} МЕ${r.fractions > 1 ? `, фракций ${r.fractions}` : ''}`, `D = ${fmt(r.gy, 4)} Gy, ${fmt(r.mu, 1)} MU${r.fractions > 1 ? `, ${r.fractions} fractions` : ''}`))})</small>`;
+  return `<h3 class="tps-h3"><span${tpsTip('rtmu')}>${esc(L(`Доза на МЕ на оси — для теста ${test}`, `Dose per MU on the axis — for test ${test}`))}</span></h3>
+    <div class="grid"><div class="field"><label for="tps_mud">${esc(L('Глубина, см', 'Depth, cm'))}</label><input type="text" class="num" inputmode="decimal" id="tps_mud" data-c="cMuDepth" value="${esc(draft.cMuDepth || fmt(depth, 1))}"></div>
+    <div class="field span-2"><span class="tps-mu">${val}</span></div></div>
+    ${r.error ? '' : `<div class="actions"><button type="button" data-tps-act="to51" data-test="${test}" data-v="${esc(String(r.cGyPerMu))}" data-depth="${esc(String(depth))}">${esc(L(`Перенести в тест ${test}`, `Transfer to test ${test}`))} →</button></div>`}
+    <p class="sub-hint">${esc(L('План должен быть в условиях калибровки пучка (РИП или РИО, поле, глубина), МЕ — как в плане. Доза плана делится на число фракций.', 'The plan must be in the beam calibration conditions (SSD or SAD, field, depth), MU as in the plan. The plan dose is divided by the number of fractions.'))}</p>`;
+}
+
+function measCardHtml(j, c) {
+  const list = measList(j, c);
+  const m = pickMeas(list, rtBeam());
+  const sel = list.length
+    ? `<div class="field span-2"><label for="tps_meas">${esc(L('Измеренная кривая', 'Measured curve'))}</label><select id="tps_meas" data-c="cMeas">${list.map((x) => opt(x.id, x.label, m?.id)).join('')}</select></div>`
+    : `<p class="sub-hint">${esc(L('Базовых кривых у этого пучка нет: загрузите файл сканера или поставьте базу на листе «PDD и профили» вкладки пучка.', 'This beam has no baseline curves: load a scanner file or set a baseline on the “PDD and profiles” sheet of the beam tab.'))}</p>`;
+  const beam = rtBeam();
+  const diff = m && beam && ((fin(m.ssdCm) && fin(beam.ssdCm) && Math.abs(m.ssdCm - beam.ssdCm) > 0.5) || (fin(m.fieldCm?.[0]) && Array.isArray(beam.fieldCm) && fin(beam.fieldCm[0]) && (Math.abs(m.fieldCm[0] - beam.fieldCm[0]) > 0.5 || Math.abs(m.fieldCm[1] - beam.fieldCm[1]) > 0.5)));
+  return `<section class="start-card plates-card"><h2><span class="step-no">3</span> ${esc(L('Измерение', 'Measurement'))}</h2>
+    <div class="grid">${sel}<div class="field span-2"><label for="tps_scan">${esc(L('Или файл сканера (MCC, SNCTXT, .sncxml, ASC, таблица)', 'Or a scanner file (MCC, SNCTXT, .sncxml, ASC, table)'))}</label><input type="file" id="tps_scan" data-tps-file="scan"></div></div>
+    ${scan ? `<p class="tps-files"><small>${esc(L(`Файл сканера: ${scan.name}, кривых: ${scan.list.length}`, `Scanner file: ${scan.name}, curves: ${scan.list.length}`))}</small></p>` : ''}
+    ${m ? `<p class="sub-hint">${esc(L(`Сравнивается: ${axisName(m.axis)}${m.axis !== 'pdd' ? ` на глубине ${cm1(m.depthMm)} см` : ''}. Расчёт берётся по той же линии из RT Dose.`, `Compared: ${axisName(m.axis)}${m.axis !== 'pdd' ? ` at ${cm1(m.depthMm)} cm depth` : ''}. The calculation is taken along the same line from the RT Dose.`))}</p>` : ''}
+    ${diff ? `<p class="jlink-st warn">${esc(L('РИП или поле измеренной кривой не совпадают с планом.', 'The SSD or field of the measured curve differ from the plan.'))}</p>` : ''}</section>`;
+}
+
+function curveSummaryHtml(res) {
+  const rows = res.regions
+    .map((g) => `<tr><td>${esc(REGIONS[g.region].name())}</td><td class="v">${g.n}</td><td class="v">${esc(fin(g.mean) ? devText(g.mean, g.region) : '—')}</td><td class="v">${esc(g.n > 1 && fin(g.sd) ? fmt(g.sd, 2) : '—')}</td><td class="v"><span class="${g.deltaOk === false ? 'st-out' : g.deltaOk ? 'st-ok' : ''}">${esc(fin(g.delta) ? fmt(g.delta, 2) : '—')}</span></td><td class="v">${esc(fin(g.maxAbs) ? fmt(g.maxAbs, 2) : '∞')}</td><td class="v">${esc(tolText(g.tol, g.region))}</td><td class="v">${g.nOut ? `<span class="st-out">${g.nOut}</span>` : '0'}</td><td class="v">${esc(fin(g.passPct) ? `${fmt(g.passPct, 1)} %` : '—')}</td></tr>`)
+    .join('');
+  const skipped = Object.entries(res.skipped ?? {}).map(([k, n]) => `${SKIP_REASONS[k]?.() ?? k} — ${n}`).join('; ');
+  return `<div class="table-wrap"><table class="factors tps-sum"><thead><tr><th>${esc(L('Область', 'Region'))}</th><th class="v"><span class="nocase">n</span></th><th class="v">${esc(L('Среднее', 'Mean'))} <span class="nocase">δ</span></th><th class="v"><span class="nocase">SD</span></th><th class="v"><span class="nocase"${tpsTip('delta')}>Δ</span></th><th class="v">${esc(L('Наиб.', 'Max'))} <span class="nocase">|δ|</span></th><th class="v">${esc(L('Допуск', 'Tolerance'))}</th><th class="v">${esc(L('Вне допуска', 'Out'))}</th><th class="v">${esc(L('Прошло', 'Passed'))}</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="tps-result">${esc(L('Итог по кривой', 'Curve result'))}: ${chip(res.status)}${res.status === 'out' && res.regions.every((g) => g.deltaOk !== false) ? ` <small>${esc(L('Δ по TRS-430 в допуске — решение за физиком.', 'Δ per TRS-430 is within tolerance: the physicist decides.'))}</small>` : ''}</p>
+    ${skipped ? `<p class="sub-hint">${esc(L('Не оценивались', 'Not evaluated'))}: ${esc(skipped)}.</p>` : ''}`;
+}
+
+function cmpCardHtml(j, c, now) {
+  const t = c.test;
+  const photonHigh = t.regions.high1 !== undefined && t.regions.highN !== undefined;
+  const m = now?.m;
+  const norm = m ? normOf(m, c) : null;
+  const opts = m
+    ? `<div class="grid">
+      <div class="field"><label for="tps_nm"><span${tpsTip('cnorm')}>${esc(L('Нормировка обеих кривых', 'Normalization of both curves'))}</span></label><select id="tps_nm" data-c="cNormMode">${opt('at', m.axis === 'pdd' ? L('на глубине', 'at depth') : L('в точке', 'at a point'), norm.mode)}${opt('max', L('на максимум', 'to maximum'), norm.mode)}</select></div>
+      ${norm.mode === 'at' ? `<div class="field"><label for="tps_na">${esc(m.axis === 'pdd' ? L('Глубина нормировки, см', 'Normalization depth, cm') : L('Расстояние от оси, см', 'Distance from the axis, cm'))}</label><input type="text" class="num" inputmode="decimal" id="tps_na" data-c="cNormAt" value="${esc(draft.cNormAt || fmt(norm.at / 10, 1))}"></div>` : ''}
+      ${photonHigh ? `<div class="field span-2"><label for="tps_hi">${esc(L('Условия поля относительно опорных', 'Field conditions relative to reference'))}</label><select id="tps_hi" data-c="cHigh">${opt('high1', L('изменён один параметр — 2 %', 'one parameter changed — 2%'), draft.cHigh)}${opt('highN', L('изменено несколько (например, вне оси с клином) — 5 %', 'several changed (e.g. off-axis with a wedge) — 5%'), draft.cHigh)}</select></div>` : ''}
+    </div>`
+    : '';
+  let body = '';
+  if (!rt.plan || !rt.dose) body = `<p class="sub-hint">${esc(L('Загрузите RT Plan и RT Dose.', 'Load the RT Plan and RT Dose.'))}</p>`;
+  else if (!m) body = `<p class="sub-hint">${esc(L('Выберите измеренную кривую.', 'Select a measured curve.'))}</p>`;
+  else if (now.error || now.res?.error) body = `<p class="jlink-st error">${esc(now.error || now.res.error)}</p>`;
+  else body = `<div class="tps-charts"><div class="chart-box" id="tps-cchart"></div><div class="chart-legend" id="tps-cchart-legend"></div><div class="chart-box" id="tps-cdiff"></div></div>${curveSummaryHtml(now.res)}`;
+  return `<section class="start-card plates-card"><h2><span class="step-no">4</span> ${esc(L('Сравнение по областям', 'Comparison by regions'))}</h2>
+    ${opts}${tolFieldsHtml(t, { noNorm: true })}${body}
+    <p class="sub-hint">${esc(L('Области — по MPPG 5.b, табл. 6 и разд. 8.2: высокая доза (внутри 90 % «плеча» профиля, PDD за максимумом) — от локальной дозы; полутень (90–20 %) — расстояние до совпадения; хвост до 5 см за краем поля — от максимальной дозы в поле. Область нарастания PDD не оценивается: MPPG 5.b допуска для неё не даёт.', 'Regions follow MPPG 5.b, Table 6 and Sec. 8.2: high dose (inside the 90% profile shoulder, PDD beyond the maximum) relative to the local dose; penumbra (90–20%) as distance to agreement; tail up to 5 cm outside the field relative to the maximum field dose. The PDD buildup region is not evaluated: MPPG 5.b gives no tolerance for it.'))} <small class="src">${esc(t.ref())}; IAEA TRS-430, ${esc(L('табл. 18', 'Table 18'))}</small></p></section>`;
+}
+
+function shownCheckHtml(j, c) {
+  const x = (j.tpsChecks ?? []).find((k) => k.id === shownCheck && k.curve);
+  if (!x) return '';
+  const g = x.curve;
+  const src = `${g.source?.kind === 'base' ? L('база пучка', 'beam baseline') : L('файл сканера', 'scanner file')}${g.source?.text ? `: ${g.source.text}` : ''}`;
+  const plan = g.plan ? [fin(g.plan.energy) ? `${fmt(g.plan.energy, 0)} ${testOf(x.test)?.kind === 'electron' ? L('МэВ', 'MeV') : L('МВ', 'MV')}` : '', g.plan.fieldCm ? fieldText(g.plan.fieldCm) : '', fin(g.plan.ssdCm) ? `${L('РИП', 'SSD')} ${fmt(g.plan.ssdCm, 1)}` : '', fin(g.plan.mu) ? `${fmt(g.plan.mu, 0)} ${L('МЕ', 'MU')}` : ''].filter(Boolean).join(', ') : '';
+  const rows = (x.rows ?? []).map((r) => `<tr><td>${esc(r.label)}</td><td>${esc(REGIONS[r.region]?.name() ?? '')}</td><td class="v">${esc(fin(r.calc) ? fmt(r.calc, 2) : '—')}</td><td class="v">${esc(fin(r.meas) ? fmt(r.meas, 2) : '—')}</td><td class="v">${esc(fin(r.dev) ? devText(r.dev, r.region) : '∞')}</td></tr>`).join('');
+  return `<section class="start-card plates-card tps-shown"><h2>${esc(L(`Записанная проверка ${x.test} от ${fmtDate(x.date)}`, `Recorded check ${x.test} of ${fmtDate(x.date)}`))} ${chip(checkStatus(x))}</h2>
+    <p class="sub-hint">${esc(`${axisName(g.axis)}${g.axis !== 'pdd' && fin(g.depthMm) ? `, ${L('глубина', 'depth')} ${cm1(g.depthMm)} ${L('см', 'cm')}` : ''}; ${L('измерение', 'measurement')} — ${src}${plan ? `; ${L('план', 'plan')}: ${plan}` : ''}; ${L('оценено точек', 'points evaluated')}: ${g.nPoints}`)}</p>
+    ${curveSummaryHtml({ regions: (x.summary?.regions ?? []).map((r) => ({ ...r, deltaOk: fin(r.tol) && fin(r.delta) ? r.delta <= r.tol + 1e-9 : null })), status: x.summary?.status ?? 'none', skipped: g.skipped })}
+    ${rows ? `<div class="table-wrap"><table class="factors"><thead><tr><th>${esc(L('Точка', 'Point'))}</th><th>${esc(L('Область', 'Region'))}</th><th class="v">${esc(L('Расчёт, %', 'Calculation, %'))}</th><th class="v">${esc(L('Измерение, %', 'Measurement, %'))}</th><th class="v"><span class="nocase">δ</span></th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
+    ${x.notes ? `<p>${esc(x.notes)}</p>` : ''}
+    <div class="actions"><button type="button" data-tps-act="shown-close">${esc(L('Закрыть', 'Close'))}</button></div></section>`;
+}
+
+function curvesHtml(j) {
+  const c = current(j, { curves: true });
+  const need = needSystemHtml(j, c);
+  const sel = `<section class="start-card plates-card"><h2><span class="step-no">1</span> ${esc(L('Что проверяется', 'What is checked'))}</h2><div class="grid">${selectorHtml(c, { withBeam: true, withTest: true })}</div>`;
+  if (need || !c.test) return `${introHtml()}<div class="sc-layout">${sel}</section>${need}</div>`;
+  const t = c.test;
+  const head = `${sel}
+    <p class="tps-test"><b>${esc(t.id)}</b> ${esc(t.title())}. ${esc(L('Допуск', 'Tolerance'))}: ${esc(Object.entries(t.regions).map(([r, v]) => `${REGIONS[r].name()} — ${tolText(v, r)}`).join('; '))}. <small class="src">${esc(t.ref())}</small></p>
+    <div class="grid">
+      <div class="field"><label for="tps_date">${esc(L('Дата проверки', 'Check date'))}</label><input type="date" id="tps_date" data-d="date" value="${esc(draft.date || today())}"></div>
+      <div class="field span-2"><label for="tps_staff">${esc(L('Сотрудники', 'Staff'))}</label><div class="combo" data-list="staff"><input type="text" id="tps_staff" data-d="staff" value="${esc(draft.staff)}"></div></div>
+      <div class="field span-2"><label for="tps_cond">${esc(L('Условия (поле, РИП, фантом, детектор)', 'Conditions (field, SSD, phantom, detector)'))}</label><input type="text" id="tps_cond" data-d="conditions" value="${esc(draft.conditions)}"></div>
+    </div></section>`;
+  const now = curvesNow(j, c);
+  const verdict = `<section class="start-card plates-card"><h2><span class="step-no">5</span> <span${tpsTip('verdict')}>${esc(L('Итог и запись в журнал', 'Result and journal record'))}</span></h2>
+    <div class="grid">
+      <div class="field span-2"><label for="tps_verdict">${esc(L('Решение физика', 'Physicist decision'))}</label><select id="tps_verdict" data-d="verdict">${opt('', L('по допуску (автоматически)', 'by tolerance (automatic)'), draft.verdict)}${opt('accept', L('принято', 'accepted'), draft.verdict)}${opt('reject', L('не принято', 'not accepted'), draft.verdict)}</select></div>
+      <div class="field span-2"><label for="tps_notes">${esc(L('Примечание, основание решения', 'Notes, reason for the decision'))}</label><input type="text" id="tps_notes" data-d="notes" value="${esc(draft.notes)}"></div>
+    </div>
+    <div class="actions"><button type="button" class="primary" data-tps-act="record-curve"${now?.res && !now.res.error ? '' : ' disabled'}>${esc(L('Записать в журнал', 'Record to the journal'))}</button></div>
+    <p class="sub-hint">${esc(L('В журнал записываются итог по областям, опорные точки и условия; сами кривые и файлы — нет.', 'The journal stores the result by regions, key points and conditions; the curves and files themselves are not stored.'))}</p></section>`;
+  return `${introHtml()}<div class="sc-layout">${shownCheckHtml(j, c)}${head}${rtCardHtml(j, c)}${measCardHtml(j, c)}${cmpCardHtml(j, c, now)}${verdict}${checksHtml(j, c, 6)}</div>`;
+}
+
+function drawCurves() {
+  if (sheet !== 'curves') return;
+  const box = $('#tps-cchart');
+  if (!box) return;
+  const j = getJournal();
+  const c = current(j, { curves: true });
+  const now = curvesNow(j, c);
+  const res = now?.res;
+  if (!res || res.error) return;
+  const pdd = now.m.axis === 'pdd';
+  const toCm = (pts) => pts.map((p) => ({ x: p.x / 10, y: p.y }));
+  const lim = pdd ? null : res.info?.edges ? [res.info.edges.left - TAIL_MM - 10, res.info.edges.right + TAIL_MM + 10] : null;
+  const crop = (pts) => (lim ? pts.filter((p) => p.x >= lim[0] && p.x <= lim[1]) : pts);
+  const calc = toCm(crop(res.calc));
+  const meas = toCm(crop(res.meas));
+  const near = (pts, x) => pts.reduce((b, p) => (Math.abs(p.x - x) < Math.abs(b.x - x) ? p : b), pts[0]);
+  const vl = pdd
+    ? [{ x: res.info.dmax / 10, label: 'd_max' }]
+    : [{ x: res.info.edges.left / 10, label: L('край', 'edge') }, { x: res.info.edges.right / 10, label: L('край', 'edge') }];
+  scatterChart(box, {
+    label: L('Расчёт СП и измерение', 'TPS calculation and measurement'),
+    xLabel: pdd ? L('Глубина, см', 'Depth, cm') : L('Расстояние от оси, см', 'Distance from the axis, cm'),
+    yLabel: L('Доза, % нормировки', 'Dose, % of normalization'),
+    fmt,
+    yInclude: [0, 100],
+    aspect: 0.6,
+    maxHeight: 400,
+    vlines: vl,
+    series: [{ cls: 's1', line: true, dashed: true, points: meas }, { cls: 's2', line: true, points: calc }],
+    crosshair: (x) => {
+      const pm = near(meas, x);
+      const pc = near(calc, x);
+      return { x: pm.x, head: `${fmt(pm.x, 2)} ${L('см', 'cm')}`, rows: [{ cls: 's1', y: pm.y, text: `${L('измерение', 'measurement')}: ${fmt(pm.y, 2)} %` }, { cls: 's2', y: pc.y, text: `${L('расчёт', 'calculation')}: ${fmt(pc.y, 2)} %` }] };
+    },
+  });
+  $('#tps-cchart-legend').innerHTML = `<span class="item">${legendSwatch({ line: true, dashed: true, cls: 's1' })}<span>${esc(L('измерение', 'measurement'))}</span></span><span class="item">${legendSwatch({ line: true, cls: 's2' })}<span>${esc(L('расчёт СП', 'TPS calculation'))}</span></span>`;
+  // отклонение по точкам в областях «% дозы»: локально или от дозы нормировки
+  const dev = res.rows.filter((r) => REGIONS[r.region]?.how !== 'dta' && fin(r.dev)).map((r) => ({ x: r.x / 10, y: Math.max(-10, Math.min(10, r.dev)) }));
+  const diffBox = $('#tps-cdiff');
+  if (dev.length < 2) {
+    diffBox.innerHTML = '';
+    return;
+  }
+  const big = Math.max(...dev.map((p) => Math.abs(p.y)));
+  const tl = Math.max(...res.regions.filter((g) => REGIONS[g.region]?.how !== 'dta' && fin(g.tol)).map((g) => g.tol), 0);
+  const ylim = Math.max(big <= 2 ? 2 : big <= 5 ? 5 : 10, tl);
+  const x0 = Math.min(...dev.map((p) => p.x));
+  const x1 = Math.max(...dev.map((p) => p.x));
+  scatterChart(diffBox, {
+    label: L('Отклонение расчёта от измерения', 'Deviation of the calculation from the measurement'),
+    xLabel: pdd ? L('Глубина, см', 'Depth, cm') : L('Расстояние от оси, см', 'Distance from the axis, cm'),
+    yLabel: L('δ, %', 'δ, %'),
+    fmt,
+    yInclude: [-ylim, ylim],
+    aspect: 0.36,
+    minHeight: 180,
+    series: [{ cls: 's2', points: dev }],
+    lines: tl > 0 ? [{ cls: 'aux', a: tl, b: 0, x0, x1, dashed: true }, { cls: 'aux', a: -tl, b: 0, x0, x1, dashed: true }] : [],
+    crosshair: (x) => {
+      const p = near(dev, x);
+      return { x: p.x, head: `${fmt(p.x, 2)} ${L('см', 'cm')}`, rows: [{ cls: 's2', y: p.y, text: `δ ${fmtSigned(p.y, 2)} %` }] };
+    },
+  });
+}
+
+function readRtFiles(files) {
+  const list = [...(files ?? [])];
+  if (!list.length) return;
+  let left = list.length;
+  const msgs = [];
+  for (const f of list) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const r = readDicomFile(new Uint8Array(reader.result));
+      if (r.error) msgs.push(`${f.name}: ${r.error}`);
+      else if (r.type === 'plan') {
+        rt.plan = r.plan;
+        rt.planFile = f.name;
+        rt.beamNo = null;
+      } else {
+        rt.dose = r.dose;
+        rt.doseFile = f.name;
+      }
+      if (--left === 0) {
+        draft.cMuDepth = '';
+        render();
+        status(msgs.length ? msgs.join(' ') : L('Файлы прочитаны.', 'The files have been read.'));
+      }
+    };
+    reader.onerror = () => {
+      msgs.push(L(`${f.name}: не удалось прочитать.`, `${f.name}: could not be read.`));
+      if (--left === 0) render();
+    };
+    reader.readAsArrayBuffer(f);
+  }
+}
+
+function readScanFile(file, kind) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const parsed = parseMeasurement(String(reader.result ?? ''), file.name, { unit: 'mm', kind: 'pdd' });
+    if (parsed.error) return status(parsed.error);
+    const list = [
+      ...pddCurves(parsed, kind).map((x) => ({ id: `f:${x.index}`, src: 'file', axis: 'pdd', depthMm: null, points: x.curve.points, ssdCm: x.curve.meta?.ssdCm, fieldCm: x.curve.meta?.fieldCm, label: `${L('файл', 'file')}: PDD, ${curveLabel(x.curve)}` })),
+      ...profileCurves(parsed, kind).filter((x) => x.curve.kind === 'x' || x.curve.kind === 'y').map((x) => ({ id: `f:${x.index}`, src: 'file', axis: x.curve.kind, depthMm: x.curve.depthMm, points: x.curve.points, ssdCm: x.curve.meta?.ssdCm, fieldCm: x.curve.meta?.fieldCm, label: `${L('файл', 'file')}: ${profKeyText(x.key)}` })),
+    ];
+    if (!list.length) return status(L(`В файле «${file.name}» нет PDD и профилей поперёк или вдоль.`, `The file “${file.name}” has no PDD and no crossline or inline profiles.`));
+    scan = { name: file.name, list };
+    draft.cMeas = '';
+    render();
+    status(L(`Файл сканера «${file.name}»: кривых — ${list.length}.`, `Scanner file “${file.name}”: ${list.length} curves.`));
+  };
+  reader.onerror = () => status(L('Не удалось прочитать файл.', 'Could not read the file.'));
+  reader.readAsText(file);
+}
+
+function recordCurve() {
+  const j = getJournal();
+  const c = current(j, { curves: true });
+  const now = curvesNow(j, c);
+  if (!now?.res || now.res.error) return status(now?.res?.error || now?.error || L('Нет сравнения для записи.', 'Nothing to record.'));
+  const m = now.m;
+  const calc = tpsCurve(rt.dose, now.beam, rt.plan.patientPosition, { axis: m.axis, depthMm: m.depthMm ?? 100 });
+  const input = {
+    tpsId: draft.tpsId, algId: draft.algId, beamId: draft.beamId, test: draft.test, date: draft.date || today(), staff: draft.staff, notes: draft.notes, conditions: draft.conditions, verdict: draft.verdict, tol: draft.tol,
+    calc: calc.points, meas: m.points, axis: m.axis, depthMm: m.depthMm, norm: normOf(m, c), high: draft.cHigh, fff: now.fff,
+    source: { kind: m.src, text: m.src === 'file' ? `${scan?.name ?? ''}, ${m.label.replace(/^[^:]+:\s*/, '')}` : m.label.replace(/^[^:]+:\s*/, '') },
+    plan: { energy: now.beam.energy, fieldCm: now.beam.fieldCm, ssdCm: now.beam.ssdCm, mu: now.beam.mu },
+  };
+  const dry = recordTpsCurveCheck(structuredClone(j), input);
+  if (dry.error) return status(dry.error);
+  let res = null;
+  updateJournal((jj) => {
+    res = recordTpsCurveCheck(jj, input);
+    return jj;
+  }, 'tps');
+  const st = checkStatus(res.record);
+  status(L(`Проверка ${res.record.test} по кривой записана (${fmtDate(res.record.date)}): ${STATUS_CHIP[st]()[1]}.`, `Curve check ${res.record.test} recorded (${fmtDate(res.record.date)}): ${STATUS_CHIP[st]()[1]}.`) + (res.replaced ? L(' Запись за этот день заменена.', ' The record of this day was replaced.') : '') + saved());
 }
 
 /** Пересчитать δ и итог без перерисовки полей ввода. */
@@ -352,8 +698,9 @@ function render() {
   const root = $('#tps-root');
   if (!root) return;
   const j = getJournal();
-  const body = !tpsCandidateBeams(j).length && !(j.tpsSystems ?? []).length ? noBeamsHtml() : sheet === 'registry' ? registryHtml(j) : sheet === 'points' ? pointsHtml(j) : systemsHtml(j);
+  const body = !tpsCandidateBeams(j).length && !(j.tpsSystems ?? []).length ? noBeamsHtml() : sheet === 'registry' ? registryHtml(j) : sheet === 'points' ? pointsHtml(j) : sheet === 'curves' ? curvesHtml(j) : systemsHtml(j);
   root.innerHTML = `${sheetsNav()}${body}`;
+  drawCurves();
   persist();
   for (const el of root.querySelectorAll('.combo[data-list="staff"]')) makeCombo(el, { openOnFocus: true });
   for (const btn of root.querySelectorAll('[data-tps-del]')) {
@@ -422,6 +769,17 @@ function openCheck(id) {
   if (!x) return;
   const t = testOf(x.test);
   stash();
+  // проверка по кривой — на листе «Кривые из RT Dose»: итог и опорные точки (кривые в журнале не хранятся)
+  if (x.curve) {
+    draft = { ...draft, tpsId: x.tpsId, algId: x.algId, beamId: x.beamId, test: x.test, date: x.date, staff: x.staff ?? '', notes: x.notes ?? '', conditions: x.conditions ?? '', verdict: x.verdict ?? '' };
+    shownCheck = x.id;
+    persist();
+    if (sheet === 'curves') render();
+    else go('tps/curves');
+    status(L(`Открыта проверка ${x.test} по кривой от ${fmtDate(x.date)}.`, `Curve check ${x.test} of ${fmtDate(x.date)} opened.`));
+    window.scrollTo({ top: 0 });
+    return;
+  }
   draft = {
     ...draft,
     tpsId: x.tpsId,
@@ -513,6 +871,22 @@ export function initTps() {
       }, 'tps');
       return;
     }
+    if (t.dataset.tpsFile === 'rt') {
+      readRtFiles(t.files);
+      return;
+    }
+    if (t.dataset.tpsFile === 'scan') {
+      readScanFile(t.files?.[0], current(getJournal(), { curves: true }).beam?.kind ?? 'photon');
+      return;
+    }
+    if (t.dataset.c) {
+      if (t.dataset.c === 'beamNo') rt.beamNo = Number(t.value);
+      else draft[t.dataset.c] = t.value;
+      if (t.dataset.c === 'cMeas' || t.dataset.c === 'cNormMode') draft.cNormAt = '';
+      persist();
+      render();
+      return;
+    }
     if (t.dataset.sel) {
       stash();
       draft[t.dataset.sel] = t.value;
@@ -533,6 +907,7 @@ export function initTps() {
       draft.verdict = t.value;
       persist();
     }
+    if (t.dataset.tol && sheet === 'curves') render();
   });
   root?.addEventListener('paste', (e) => {
     const t = e.target;
@@ -551,8 +926,10 @@ export function initTps() {
       const j = getJournal();
       const list = (j.tpsChecks ?? []).filter((x) => x.tpsId === draft.tpsId && x.algId === draft.algId && x.beamId === draft.beamId && x.test === draft.test);
       persist();
+      const last = list[list.length - 1];
+      if (last?.curve) return openCheck(last.id);
       go('tps/points');
-      if (list.length) openCheck(list[list.length - 1].id);
+      if (last) openCheck(last.id);
       return;
     }
     const gotoSys = e.target.closest('[data-tps-go]');
@@ -607,6 +984,29 @@ export function initTps() {
         addAlgorithm(jj, b.dataset.tps, next);
         return jj;
       }, 'tps');
+    } else if (a === 'record-curve') {
+      recordCurve();
+    } else if (a === 'shown-close') {
+      shownCheck = '';
+      render();
+    } else if (a === 'to51') {
+      const j = getJournal();
+      stash();
+      draft.test = b.dataset.test;
+      unstash();
+      const c = current(j);
+      const cal = c.beam ? calibrationDose(j, c.beam.beam.id) : null;
+      const electron = c.beam?.kind === 'electron';
+      const meas = cal ? (electron ? cal.max : cal.zref) : NaN;
+      const depth = Number(b.dataset.depth);
+      const label = L(`RT Dose, глубина ${fmt(depth, 1)} см`, `RT Dose, depth ${fmt(depth, 1)} cm`);
+      const keep = draft.rows.filter((r) => (r.calc || r.meas || r.label) && !/^RT Dose/.test(r.label));
+      draft.rows = [{ ...emptyRow(), label, calc: fmt(Number(b.dataset.v), 4), meas: fin(meas) ? fmt(meas, 4) : '' }, ...keep];
+      persist();
+      go('tps/points');
+      status(fin(meas)
+        ? L(`Доза на МЕ из RT Dose перенесена в тест ${draft.test}; измерение — из калибровки ${fmtDate(cal.date)} (${electron ? 'на глубине максимума' : 'на опорной глубине'}). Проверьте, что глубина та же.`, `Dose per MU from RT Dose transferred to test ${draft.test}; the measurement is from the calibration of ${fmtDate(cal.date)} (${electron ? 'at the depth of maximum' : 'at the reference depth'}). Check that the depth is the same.`)
+        : L(`Доза на МЕ из RT Dose перенесена в тест ${draft.test}. Введите измеренную дозу на МЕ.`, `Dose per MU from RT Dose transferred to test ${draft.test}. Enter the measured dose per MU.`));
     } else if (a === 'row-add') {
       draft.rows.push(emptyRow());
       persist();

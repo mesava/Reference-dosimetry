@@ -64,7 +64,7 @@ const MODULES = {
   tools: { title: () => L('Инструменты — перекрёстная калибровка', 'Tools — cross-calibration'), file: 'crosscal', importData: importCrossCal, status: crossCalStatus, tab: 'prep' },
   edepth: { title: () => L('Инструменты — кривая дозы электронов', 'Tools — electron depth dose'), file: 'edepth', importData: importEdepth, status: edepthStatus, tab: 'prep' },
   uncertainty: { title: () => L('Инструменты — неопределённость поглощённой дозы', 'Tools — absorbed dose uncertainty'), file: 'uncertainty', importData: importUncTool, status: uncToolStatus, tab: 'prep' },
-  // «Система планирования» (с 0.92.0): листы «Системы» (#tps), «Реестр тестов» (#tps/registry), «Сравнение в точках» (#tps/points)
+  // «Система планирования» (с 0.92.0): листы «Системы» (#tps), «Реестр тестов» (#tps/registry), «Сравнение в точках» (#tps/points), с 0.93.0 — «Кривые из RT Dose» (#tps/curves)
   tps: { title: () => L('Система планирования — проверка модели', 'Planning system — model validation'), file: '-', importData: () => {}, status: (t) => tpsStatus(t), tab: 'tps', proto: false },
   // «Литература»: открывается из подвала и с «Начала»; вкладки в шапке у неё нет, местом работы не запоминается
   refs: { title: () => L('Литература', 'References'), file: '-', importData: () => {}, status: () => {}, tab: 'refs', transient: true, proto: false },

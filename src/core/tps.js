@@ -106,6 +106,12 @@ export function checkStatus(c) {
   return s === 'pass' ? 'pass' : s === 'out' ? 'out' : 'none';
 }
 
+/** Итог ячейки за день: несколько записей (кривые PDD и профилей одного теста) — хуже всего. */
+export function dayStatus(list) {
+  const st = (list ?? []).map(checkStatus);
+  return st.includes('out') ? 'out' : st.includes('pass') ? 'pass' : 'none';
+}
+
 // ---------------------------------------------------------------- калибровка для 5.1 и 8.1
 
 /**
@@ -244,7 +250,7 @@ export function registry(j, tpsId, algId) {
         const na = tps.na[cellKey(alg.id, b.beam.id, t.id)];
         const list = cellChecks(j, tps.id, alg.id, b.beam.id, t.id);
         const last = list[list.length - 1] ?? null;
-        const status = na ? 'na' : checkStatus(last);
+        const status = na ? 'na' : dayStatus(list.filter((c) => c.date === last?.date));
         counts[status]++;
         return { beamId: b.beam.id, status, last, n: list.length, reason: na ?? '' };
       }),
@@ -258,7 +264,8 @@ export function registry(j, tpsId, algId) {
 
 /**
  * Записать проверку: input { tpsId, algId, beamId, test, date, staff, rows, norm, tol, verdict ('' | 'accept' |
- * 'reject'), reason, notes, conditions }. Одна запись на ячейку и дату (повторная запись в тот же день заменяет её).
+ * 'reject'), reason, notes, conditions }. Одна запись на ячейку и дату (повторная запись в тот же день заменяет её);
+ * у проверок по кривой (с 0.93.0) — на ячейку, дату и кривую (линия, поле, РИП).
  */
 export function recordTpsCheck(j, input, { today = localToday() } = {}) {
   const tps = tpsOf(j, input.tpsId);
@@ -276,16 +283,25 @@ export function recordTpsCheck(j, input, { today = localToday() } = {}) {
   if (fut) return { error: fut };
   const verdict = ['accept', 'reject'].includes(input.verdict) ? input.verdict : '';
   let res = null;
-  if (t.mode === 'points') {
+  // кривая из RT Dose (core/tps-curves.js, recordTpsCurveCheck): итог посчитан по всей кривой, в журнал — итог по
+  // областям и опорные точки, без самих кривых
+  const curve = input._curve ?? null;
+  if (curve) {
+    res = curve.res;
+    if (!res?.n) return { error: L('В кривой нет ни одной оценённой точки.', 'The curve has no evaluated points.') };
+    if (res.status === 'notol' && !verdict) return { error: L('Источник не даёт числа допуска для этого теста: задайте свой допуск или примите решение (принято / не принято).', 'The source gives no tolerance figure for this test: set your own tolerance or decide (accepted / not accepted).') };
+  } else if (t.mode === 'points') {
     res = compareTps(t.id, input.rows, { norm: input.norm, tol: input.tol });
     if (!res.n) return { error: L('Введите хотя бы одну точку: расчёт СП и измерение.', 'Enter at least one point: TPS calculation and measurement.') };
     if (res.status === 'notol' && !verdict) return { error: L('Источник не даёт числа допуска для этого теста: задайте свой допуск или примите решение (принято / не принято).', 'The source gives no tolerance figure for this test: set your own tolerance or decide (accepted / not accepted).') };
   } else if (!verdict) return { error: L('Отметьте итог: принято или не принято.', 'Mark the result: accepted or not accepted.') };
-  if (verdict && !String(input.notes ?? '').trim() && (t.mode === 'judge' || (res && res.status !== (verdict === 'accept' ? 'pass' : 'out')))) {
+  if (verdict && !String(input.notes ?? '').trim() && ((t.mode === 'judge' && !curve) || (res && res.status !== (verdict === 'accept' ? 'pass' : 'out')))) {
     return { error: L('Решение физика расходится с допуском или тест оценивается без чисел: опишите основание в примечании.', 'The physicist’s decision differs from the tolerance, or the test is judged without figures: describe the reason in the notes.') };
   }
   const list = j.tpsChecks ?? [];
-  const old = list.find((c) => c.tpsId === tps.id && c.algId === alg.id && c.beamId === input.beamId && c.test === t.id && c.date === input.date);
+  // кривые: своя запись на каждую линию, поле и РИП (у теста их обычно несколько: PDD и профили на разных глубинах)
+  const ck = curve?.meta?.key ?? '';
+  const old = list.find((c) => c.tpsId === tps.id && c.algId === alg.id && c.beamId === input.beamId && c.test === t.id && c.date === input.date && (c.curve?.key ?? '') === ck);
   const record = {
     id: old?.id ?? uid('tc'),
     tpsId: tps.id,
@@ -298,12 +314,13 @@ export function recordTpsCheck(j, input, { today = localToday() } = {}) {
     notes: String(input.notes ?? ''),
     conditions: String(input.conditions ?? ''),
     verdict,
-    norm: res ? round(num(input.norm)) : null,
+    norm: curve ? null : res ? round(num(input.norm)) : null,
     tol: Object.fromEntries(Object.entries(input.tol ?? {}).map(([k, v]) => [k, num(v)]).filter(([k, v]) => t.regions?.[k] !== undefined && fin(v) && v > 0)),
-    rows: res ? res.rows.filter((r) => fin(r.calc) && fin(r.meas)).map((r) => ({ label: r.label, region: r.region, calc: round(r.calc, 6), meas: round(r.meas, 6), dev: round(r.dev), tol: fin(r.tol) ? r.tol : null })) : [],
+    rows: curve ? curve.rows : res ? res.rows.filter((r) => fin(r.calc) && fin(r.meas)).map((r) => ({ label: r.label, region: r.region, calc: round(r.calc, 6), meas: round(r.meas, 6), dev: round(r.dev), tol: fin(r.tol) ? r.tol : null })) : [],
     summary: res
-      ? { status: res.status, n: res.n, regions: res.regions.map((g) => ({ region: g.region, n: g.n, mean: round(g.mean), sd: round(g.sd), delta: round(g.delta), maxAbs: round(g.maxAbs), nOut: g.nOut, tol: fin(g.tol) ? g.tol : null })) }
+      ? { status: res.status, n: res.n, regions: res.regions.map((g) => ({ region: g.region, n: g.n, mean: round(g.mean), sd: round(g.sd), delta: round(g.delta), maxAbs: fin(g.maxAbs) ? round(g.maxAbs) : null, nOut: g.nOut, tol: fin(g.tol) ? g.tol : null, ...(fin(g.passPct) ? { passPct: round(g.passPct, 2) } : {}) })) }
       : { status: 'judge', n: 0, regions: [] },
+    ...(curve ? { curve: curve.meta } : {}),
     saved: new Date().toISOString(),
   };
   j.tpsChecks = [...list.filter((c) => c.id !== record.id), record].sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.saved ?? '').localeCompare(String(b.saved ?? '')));

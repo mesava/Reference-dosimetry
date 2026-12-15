@@ -10,8 +10,8 @@ authors:
   - family-names: Melentev
     given-names: Aleksandr Valerievich
     alias: mesava
-version: 0.92.0
-date-released: 2026-12-14
+version: 0.93.0
+date-released: 2026-12-15
 license: AGPL-3.0-or-later
 doi: 10.5281/zenodo.23430818
 identifiers:
