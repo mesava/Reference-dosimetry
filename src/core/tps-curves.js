@@ -27,7 +27,7 @@ import { parseMeasurement } from './bd-import.js';
 import { parseDicom, readRtDose, readRtPlan, beamGeometry, sampleCurve, fieldFromJaws, doseAt } from './bd-dicom.js';
 import { interp, profileParams } from './bd-analysis.js';
 import { dtaPoint, normalizeCurve } from './bd-compare.js';
-import { REGIONS, testOf } from './tps-data.js';
+import { REGIONS, testOf, PRODUCTS, ALGORITHMS, algoText } from './tps-data.js';
 import { confidenceLimit, regionTol, recordTpsCheck, tpsOf, algOf } from './tps.js';
 import { beamOf, uid } from './journal.js';
 import { pddKey, profileKey } from './scan-keys.js';
@@ -101,6 +101,153 @@ export function pairCheck(plan, dose, beamNumber) {
   return { errors, warnings };
 }
 
+// ---------------------------------------------------------------- чей это расчёт (с 0.93.1)
+// Алгоритм расчёта в RT Plan и RT Dose не записывается (в PS3.3 для него нет атрибута; Monaco 6.1.4 пишет только
+// производителя, «Monaco» и версию). Его выбирает физик, а программа ловит путаницу: один расчёт (RT Dose по
+// SOPInstanceUID или файл кривой по содержимому) не может принадлежать двум алгоритмам, кривая, совпавшая с кривой
+// другого алгоритма, — тот же расчёт; название плана с XVMC, CC, PB… и версия программы из файла сверяются с карточкой.
+
+/** Отпечаток текста (FNV-1a, 32 бита) — для узнавания того же файла кривой. */
+export function textHash(t) {
+  let h = 0x811c9dc5;
+  const s = String(t ?? '');
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+const word = (w) => new RegExp(`(^|[^a-z])${w}([^a-z]|$)`, 'i');
+const ALG_WORDS = [
+  ['xvmc', [/xvmc/i, /monte/i, word('mc')]],
+  ['cc', [/collaps/i, word('cc')]],
+  ['pb', [/pencil/i, word('pb')]],
+  ['aaa', [word('aaa')]],
+  ['axb', [/acuros/i, word('axb')]],
+  ['emc', [word('emc')]],
+];
+
+/** Алгоритмы, названные в тексте (имя плана, файла): ['xvmc', …]. */
+export function algorithmsInText(...texts) {
+  const t = texts.filter(Boolean).join(' ');
+  return ALG_WORDS.filter(([, re]) => re.some((r) => r.test(t))).map(([id]) => id);
+}
+
+/** Предупреждение, если в названии плана или файла указан другой алгоритм, чем выбран. '' — расхождения нет. */
+export function algorithmNameWarning(alg, ...texts) {
+  if (!alg || alg.algo === 'other') return '';
+  const found = algorithmsInText(...texts);
+  if (!found.length || found.includes(alg.algo)) return '';
+  const names = found.map((a) => ALGORITHMS[a].name()).join(', ');
+  return L(`В названии плана или файла указан ${names}, а выбран алгоритм ${algoText(alg)}. Проверьте, каким алгоритмом рассчитан файл.`, `The plan or file name mentions ${names}, but the selected algorithm is ${algoText(alg)}. Check which algorithm calculated the file.`);
+}
+
+const verParts = (v) => String(v ?? '').split(/[^0-9]+/).filter(Boolean).map(Number);
+const trimZeros = (a) => {
+  const r = a.slice();
+  while (r.length > 1 && r[r.length - 1] === 0) r.pop();
+  return r;
+};
+/** Версии совпадают, если одна — начало другой без хвостовых нулей: «6.1.4» = «6.1.4.0», «6.1» ⊂ «6.1.4.0». */
+export function sameVersion(card, file) {
+  const a = trimZeros(verParts(card));
+  const b = trimZeros(verParts(file));
+  if (!a.length || !b.length) return true;
+  const n = Math.min(a.length, b.length);
+  return a.slice(0, n).every((v, i) => v === b[i]);
+}
+
+/**
+ * Сверка программы из DICOM (производитель, программа, версия — C.7.5.1) с карточкой системы: список предупреждений.
+ * SoftwareVersions может быть многозначным (через «\») — достаточно совпадения одного значения.
+ */
+export function systemWarnings(tps, src) {
+  const out = [];
+  if (!tps || !src) return out;
+  const prod = PRODUCTS[tps.product];
+  const who = [src.manufacturer, src.model].filter(Boolean).join(' ');
+  if (prod?.name && who && !who.toLowerCase().includes(prod.name.toLowerCase())) out.push(L(`Файл рассчитан в «${who}», а в карточке системы — ${prod.name}.`, `The file was calculated in “${who}”, but the system card says ${prod.name}.`));
+  const vers = String(src.software ?? '').split('\\').map((v) => v.trim()).filter(Boolean);
+  if (String(tps.version ?? '').trim() && vers.length && !vers.some((v) => sameVersion(tps.version, v))) out.push(L(`Версия программы в файле — ${vers.join(', ')}, в карточке системы — ${tps.version}. Если систему обновили, кривые новой версии сравнивают с прежними (MPPG 5.b, разд. 9.1, п. 5): обновите версию в карточке.`, `The software version in the file is ${vers.join(', ')}, the system card says ${tps.version}. If the system was upgraded, the new version's curves are compared with the previous ones (MPPG 5.b, Sec. 9.1, item 5): update the version in the card.`));
+  return out;
+}
+
+const dmy = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(String(d)) ? String(d).split('-').reverse().join('.') : String(d ?? ''));
+
+/**
+ * Тот же расчёт уже у другого алгоритма этой системы (сохранённая кривая или запись проверки)? { error, algId } или null.
+ * calcId — SOPInstanceUID RT Dose или «f:отпечаток» файла кривой.
+ */
+export function calcConflict(j, tpsId, algId, calcId) {
+  if (!calcId) return null;
+  const tps = tpsOf(j, tpsId);
+  const curve = (tps?.curves ?? []).find((c) => c.calcId === calcId && c.algId !== algId);
+  const check = curve ? null : (j.tpsChecks ?? []).find((c) => c.tpsId === tpsId && c.curve?.calc?.id === calcId && c.algId !== algId);
+  const hit = curve ?? check;
+  if (!hit) return null;
+  const a = algoText(algOf(tps, hit.algId));
+  return {
+    algId: hit.algId,
+    error: curve
+      ? L(`Этот расчёт уже сохранён у алгоритма ${a} (${dmy(hit.date)}). Один расчёт сделан одним алгоритмом: проверьте выбор алгоритма; если ошибочна прежняя кривая, удалите её в карточке системы.`, `This calculation is already stored for the ${a} algorithm (${dmy(hit.date)}). One calculation is made by one algorithm: check the selected algorithm; if the earlier curve is wrong, delete it in the system card.`)
+      : L(`Этот расчёт уже записан в проверке ${hit.test} алгоритма ${a} (${dmy(hit.date)}). Один расчёт сделан одним алгоритмом: проверьте выбор алгоритма; если ошибочна прежняя запись, удалите её.`, `This calculation is already recorded in check ${hit.test} of the ${a} algorithm (${dmy(hit.date)}). One calculation is made by one algorithm: check the selected algorithm; if the earlier record is wrong, delete it.`),
+  };
+}
+
+/**
+ * Кривая другого алгоритма того же пучка и линии, совпадающая с этой до 0,001 % (после упаковки) — тот же расчёт,
+ * выгруженный заново: разные алгоритмы так не совпадают. { error, algId } или null.
+ */
+export function twinCurve(j, tpsId, { algId, beamId, key, points }) {
+  const tps = tpsOf(j, tpsId);
+  const a = packGy(points ?? []);
+  if (a.length < 5) return null;
+  const max = Math.max(...a.map((p) => Math.abs(p[1])));
+  const hit = (tps?.curves ?? []).find((c) => c.algId !== algId && c.beamId === beamId && c.key === key && c.curve?.length === a.length && c.curve.every((p, i) => p[0] === a[i][0] && Math.abs(p[1] - a[i][1]) <= 1e-5 * max));
+  if (!hit) return null;
+  const name = algoText(algOf(tps, hit.algId));
+  return { algId: hit.algId, error: L(`Кривая совпадает с сохранённой кривой алгоритма ${name} (${dmy(hit.date)}) — это тот же расчёт: разные алгоритмы так не совпадают. Проверьте выбор алгоритма.`, `The curve coincides with the stored curve of the ${name} algorithm (${dmy(hit.date)}): it is the same calculation, different algorithms do not coincide like this. Check the selected algorithm.`) };
+}
+
+/**
+ * Базы измерений, с которыми сравнивались алгоритмы системы (по последней записи проверки по кривой на алгоритм,
+ * пучок и базу): замечания, если алгоритмы одного пучка сравнивались с разными версиями базы или база с тех пор
+ * заменена. Измерения пучка одни на все алгоритмы — так видно, что каждый проверен по одной и той же базе.
+ */
+export function curveBaseNotes(j, tpsId) {
+  const tps = tpsOf(j, tpsId);
+  if (!tps) return [];
+  const last = new Map(); // beamId|baseKey|algId → запись
+  for (const c of j.tpsChecks ?? []) {
+    const b = c.curve?.source?.base;
+    if (c.tpsId !== tpsId || !b?.key) continue;
+    const k = `${c.beamId}|${b.key}|${c.algId}`;
+    const was = last.get(k);
+    if (!was || String(c.date) > String(was.date)) last.set(k, c);
+  }
+  const groups = new Map();
+  for (const c of last.values()) {
+    const k = `${c.beamId}|${c.curve.source.base.key}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(c);
+  }
+  const out = [];
+  for (const list of groups.values()) {
+    const { key, kind } = list[0].curve.source.base;
+    const beamId = list[0].beamId;
+    const sb = beamOf(j, beamId)?.beam.scanBase;
+    const now = (kind === 'pdd' ? sb?.pdds : sb?.profiles)?.[key]?.date ?? null;
+    const dates = [...new Set(list.map((c) => c.curve.source.base.date))];
+    const algs = list.map((c) => `${algoText(algOf(tps, c.algId))} — ${dmy(c.curve.source.base.date)}`).join('; ');
+    const stale = now ? list.filter((c) => c.curve.source.base.date !== now) : [];
+    if (dates.length > 1) out.push({ beamId, key, kind, level: 'warn', text: L(`алгоритмы сравнивались с разными версиями базы (${algs}). Измерения пучка одни на все алгоритмы: повторите проверку на текущей базе.`, `the algorithms were compared with different versions of the baseline (${algs}). The beam measurements are common to all algorithms: repeat the check against the current baseline.`) });
+    else if (stale.length) out.push({ beamId, key, kind, level: 'warn', text: L(`база заменена ${dmy(now)}, после проверки (${algs}): повторите проверку на новой базе.`, `the baseline was replaced on ${dmy(now)}, after the check (${algs}): repeat the check against the new baseline.`) });
+    else out.push({ beamId, key, kind, level: 'ok', text: L(`все алгоритмы — по одной базе от ${dmy(dates[0])} (${list.map((c) => algoText(algOf(tps, c.algId))).join(', ')}).`, `all algorithms against one baseline of ${dmy(dates[0])} (${list.map((c) => algoText(algOf(tps, c.algId))).join(', ')}).`) });
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- кривая СП файлом (с 0.93.1)
 
 /**
@@ -158,6 +305,12 @@ export function planeProfiles(pl) {
  */
 export function tpsFileCurves(text, name = '') {
   const t = String(text ?? '');
+  const r = fileCurves(t, name);
+  // отпечаток содержимого: один файл расчёта — один алгоритм (calcConflict)
+  return r.error ? r : { ...r, calcId: `f:${textHash(t)}` };
+}
+
+function fileCurves(t, name) {
   if (/^\s*DosePtsxy\s*,/m.test(t.slice(0, 3000)) && /^\s*Upperleft\s*,/m.test(t.slice(0, 3000))) {
     const pl = parseMonacoPlane(t);
     if (pl.error) return pl;
@@ -411,6 +564,11 @@ export function recordTpsCurveCheck(j, input, opts = {}) {
   const p = input.plan ?? {};
   const fieldCm = Array.isArray(p.fieldCm) ? p.fieldCm.map((v) => round(v, 2)) : null;
   const depthMm = axis === 'pdd' ? null : round(Number(input.depthMm), 1);
+  // один расчёт — один алгоритм (с 0.93.1)
+  const calcId = String(input.calcSource?.id ?? '');
+  const conflict = calcConflict(j, input.tpsId, input.algId, calcId) ?? twinCurve(j, input.tpsId, { algId: input.algId, beamId: input.beamId, key: tpsCurveKey(axis, depthMm, fieldCm, fin(p.ssdCm) ? round(p.ssdCm, 1) : null), points: input.calc });
+  if (conflict) return { error: conflict.error };
+  const base = input.source?.kind === 'base' && input.source?.base?.key ? { kind: input.source.base.kind === 'pdd' ? 'pdd' : 'profile', key: String(input.source.base.key), date: String(input.source.base.date ?? '') } : null;
   const meta = {
     // одна запись в день на ячейку и кривую: линия (PDD или профиль на глубине), поле и РИП плана
     key: `${axis}@${depthMm ?? ''}@${fieldCm ? fieldCm.join('x') : ''}@${fin(p.ssdCm) ? round(p.ssdCm, 1) : ''}${input.calcSource?.kind === 'file' ? `@f${String(input.source?.text ?? '')}` : ''}`,
@@ -420,9 +578,10 @@ export function recordTpsCurveCheck(j, input, opts = {}) {
     high: input.high === 'highN' ? 'highN' : 'high1',
     nPoints: res.n,
     skipped: res.skipped,
-    source: { kind: input.source?.kind === 'base' ? 'base' : 'file', text: String(input.source?.text ?? '') },
-    // откуда расчёт СП: RT Dose или файл кривой (с 0.93.1)
-    calc: { kind: input.calcSource?.kind === 'file' ? 'file' : 'rtdose', text: String(input.calcSource?.text ?? '') },
+    // база пучка — с ключом и датой: по ним видно, что все алгоритмы сравнивались с одной базой (curveBaseNotes)
+    source: { kind: input.source?.kind === 'base' ? 'base' : 'file', text: String(input.source?.text ?? ''), ...(base ? { base } : {}) },
+    // откуда расчёт СП: RT Dose или файл кривой; id — SOPInstanceUID RT Dose или отпечаток файла (с 0.93.1)
+    calc: { kind: input.calcSource?.kind === 'file' ? 'file' : 'rtdose', text: String(input.calcSource?.text ?? ''), ...(calcId ? { id: calcId } : {}), ...(input.calcSource?.software ? { software: String(input.calcSource.software) } : {}) },
     plan: { energy: fin(p.energy) ? p.energy : null, fieldCm, ssdCm: fin(p.ssdCm) ? round(p.ssdCm, 1) : null, mu: fin(p.mu) ? round(p.mu, 2) : null },
   };
   return recordTpsCheck(j, { ...input, rows: [], _curve: { res, rows: keyRows(res, axis), meta } }, opts);
@@ -442,7 +601,8 @@ export const unpackGy = (packed) => (Array.isArray(packed) ? packed : []).map(([
 
 /**
  * Сохранить кривую расчёта у системы: input { tpsId, algId, beamId, axis, depthMm, points (Гр), plan: { energy,
- * fieldCm, ssdCm, mu, fractions }, date, staff, notes }. { record, replaced } или { error }.
+ * fieldCm, ssdCm, mu, fractions }, calcId, software, date, staff, notes }. { record, replaced } или { error }:
+ * расчёт, уже сохранённый у другого алгоритма (calcConflict, twinCurve), — ошибка.
  */
 export function saveTpsCurve(j, input) {
   const tps = tpsOf(j, input.tpsId);
@@ -460,6 +620,9 @@ export function saveTpsCurve(j, input) {
   const depthMm = axis === 'pdd' ? null : round(Number(input.depthMm), 1);
   const key = tpsCurveKey(axis, depthMm, fieldCm, ssdCm);
   const version = String(tps.version ?? '');
+  const calcId = String(input.calcId ?? '');
+  const conflict = calcConflict(j, input.tpsId, input.algId, calcId) ?? twinCurve(j, input.tpsId, { algId: input.algId, beamId: input.beamId, key, points: pts });
+  if (conflict) return { error: conflict.error };
   const list = tps.curves ?? [];
   const old = list.find((c) => c.algId === input.algId && c.beamId === input.beamId && c.key === key && c.version === version);
   const record = {
@@ -475,6 +638,9 @@ export function saveTpsCurve(j, input) {
     mu: fin(p.mu) ? round(p.mu, 3) : null,
     fractions: fin(p.fractions) ? p.fractions : 1,
     version,
+    // идентификатор расчёта (SOPInstanceUID RT Dose) и версия программы из файла (с 0.93.1)
+    calcId,
+    software: String(input.software ?? ''),
     date: input.date,
     staff: String(input.staff ?? ''),
     notes: String(input.notes ?? ''),

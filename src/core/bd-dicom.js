@@ -32,8 +32,11 @@ const DICT = {
   '00080016': ['UI', 'SOPClassUID'],
   '00080018': ['UI', 'SOPInstanceUID'],
   '00080060': ['CS', 'Modality'],
+  '00080070': ['LO', 'Manufacturer'],
+  '00081090': ['LO', 'ManufacturerModelName'],
   '00081150': ['UI', 'ReferencedSOPClassUID'],
   '00081155': ['UI', 'ReferencedSOPInstanceUID'],
+  '00181020': ['LO', 'SoftwareVersions'],
   '00185100': ['CS', 'PatientPosition'],
   '00200032': ['DS', 'ImagePositionPatient'],
   '00200037': ['DS', 'ImageOrientationPatient'],
@@ -51,6 +54,7 @@ const DICT = {
   '3004000C': ['DS', 'GridFrameOffsetVector'],
   '3004000E': ['DS', 'DoseGridScaling'],
   '300A0002': ['SH', 'RTPlanLabel'],
+  '300A0003': ['LO', 'RTPlanName'],
   '300A0070': ['SQ', 'FractionGroupSequence'],
   '300A0071': ['IS', 'FractionGroupNumber'],
   '300A0078': ['IS', 'NumberOfFractionsPlanned'],
@@ -247,6 +251,15 @@ export function get(ds, name) {
 }
 
 const arr = (v) => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
+const str = (v) => (v === undefined ? '' : Array.isArray(v) ? v.join('\\') : String(v)).trim();
+
+/**
+ * Кто рассчитал файл (PS3.3, C.7.5.1 General Equipment): производитель, программа и её версия. Алгоритм расчёта
+ * в RT Plan и RT Dose стандартом не предусмотрен — его указывает физик (с 0.93.1).
+ */
+function producer(ds) {
+  return { manufacturer: str(get(ds, 'Manufacturer')), model: str(get(ds, 'ManufacturerModelName')), software: str(get(ds, 'SoftwareVersions')) };
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // RT Dose
@@ -300,6 +313,9 @@ export function readRtDose(parsed) {
     scaling,
     planUid: refPlan ? get(refPlan, 'ReferencedSOPInstanceUID') : undefined,
     beamNumber: refBeam === undefined ? undefined : Number(refBeam),
+    // идентификатор расчёта: один RT Dose — один алгоритм (проверка в core/tps-curves.js, с 0.93.1)
+    uid: str(get(ds, 'SOPInstanceUID')),
+    ...producer(ds),
   };
 }
 
@@ -391,7 +407,7 @@ export function readRtPlan(parsed) {
     };
   });
   const nf = Number(get(fg, 'NumberOfFractionsPlanned'));
-  return { label: get(ds, 'RTPlanLabel') ?? '', uid: get(ds, 'SOPInstanceUID'), patientPosition, fractions: Number.isFinite(nf) && nf > 0 ? nf : undefined, beams };
+  return { label: get(ds, 'RTPlanLabel') ?? '', name: str(get(ds, 'RTPlanName')), uid: get(ds, 'SOPInstanceUID'), ...producer(ds), patientPosition, fractions: Number.isFinite(nf) && nf > 0 ? nf : undefined, beams };
 }
 
 /** Размер поля по шторкам на расстоянии SAD (см): [X, Y]; null — шторки не заданы. */

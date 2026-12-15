@@ -3,8 +3,8 @@
 // Сетки дозы и планы — синтетические (без файлов пациентов и производителей).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { tpsCurve, dosePerMu, compareTpsCurve, curveRegions, profileEdges, keyRows, recordTpsCurveCheck, pairCheck, planBeams, isCurveTest, parseMonacoPlane, tpsFileCurves, saveTpsCurve, removeTpsCurve, tpsCurvesOf, unpackGy, tpsCurveKey } from '../src/core/tps-curves.js';
-import { registry, addTps, setTpsBeam } from '../src/core/tps.js';
+import { tpsCurve, dosePerMu, compareTpsCurve, curveRegions, profileEdges, keyRows, recordTpsCurveCheck, pairCheck, planBeams, isCurveTest, parseMonacoPlane, tpsFileCurves, saveTpsCurve, removeTpsCurve, tpsCurvesOf, unpackGy, tpsCurveKey, algorithmsInText, algorithmNameWarning, sameVersion, systemWarnings, calcConflict, twinCurve, curveBaseNotes, textHash } from '../src/core/tps-curves.js';
+import { registry, addTps, setTpsBeam, addAlgorithm } from '../src/core/tps.js';
 import { normalizeJournal, newJournal } from '../src/core/journal.js';
 
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg ?? ''} ${a} ≠ ${b} (±${tol})`);
@@ -192,4 +192,75 @@ test('кривые СП у системы: отдельно от баз уско
   assert.equal(tpsCurvesOf(j, s.id).length, 1);
   assert.ok(saveTpsCurve(j, { ...base, beamId: 'zz' }).error);
   assert.ok(saveTpsCurve(j, { ...base, points: px.slice(0, 3) }).error);
+});
+
+test('чей расчёт: алгоритм в названии плана, версия из DICOM против карточки', () => {
+  assert.deepEqual(algorithmsInText('QA_XVMC_10x10'), ['xvmc']);
+  assert.deepEqual(algorithmsInText('01_QAAbsolute6'), []);
+  assert.deepEqual(algorithmsInText('PDD CC 6MV', 'file.dcm'), ['cc']);
+  assert.deepEqual(algorithmsInText('Pencil beam'), ['pb']);
+  assert.deepEqual(algorithmsInText('eMC 6 MeV'), ['emc'], 'eMC — не MC');
+  assert.deepEqual(algorithmsInText('ACCURATE'), [], 'буквы внутри слова — не алгоритм');
+  assert.equal(algorithmNameWarning({ algo: 'xvmc' }, 'QA_XVMC'), '');
+  assert.match(algorithmNameWarning({ algo: 'cc' }, 'QA_XVMC'), /XVMC/);
+  assert.equal(algorithmNameWarning({ algo: 'other' }, 'QA_XVMC'), '');
+  assert.ok(sameVersion('6.1.4', '6.1.4.0'));
+  assert.ok(sameVersion('6.1', '6.1.4.0'));
+  assert.ok(!sameVersion('6.2', '6.1.4.0'));
+  assert.ok(sameVersion('', '6.1.4.0'), 'версия в карточке не указана — не сверяем');
+  const src = { manufacturer: 'Elekta Solutions AB', model: 'Monaco', software: '6.1.4.0' };
+  assert.deepEqual(systemWarnings({ product: 'monaco', version: '6.1.4' }, src), []);
+  assert.equal(systemWarnings({ product: 'monaco', version: '6.2' }, src).length, 1);
+  assert.match(systemWarnings({ product: 'eclipse', version: '' }, src)[0], /Eclipse/);
+  assert.deepEqual(systemWarnings({ product: 'other', version: '' }, src), []);
+  assert.equal(textHash('abc'), textHash('abc'));
+  assert.notEqual(textHash('abc'), textHash('abd'));
+  assert.match(tpsFileCurves('pos;dose\n0;1\n1;2\n2;3\n3;4\n4;5\n5;6\n', 't.csv').calcId ?? '', /^f:[0-9a-f]{8}$/);
+});
+
+test('один расчёт — один алгоритм: тот же RT Dose или совпадающая кривая у другого алгоритма — ошибка; база по алгоритмам', () => {
+  const j = normalizeJournal({ ...newJournal(), machines: [{ id: 'm1', name: 'Versa HD', kind: 'linac', beams: [{ id: 'b6', name: '6 МВ', kind: 'photon', form: {} }] }] });
+  const s = addTps(j, { product: 'monaco' });
+  setTpsBeam(j, s.id, 'b6', true);
+  const xvmc = s.algorithms[0].id;
+  const cc = addAlgorithm(j, s.id, 'cc').id;
+  const px = tpsCurve(G, beam, 'HFS', { axis: 'x', depthMm: 100 }).points;
+  const base = { tpsId: s.id, beamId: 'b6', axis: 'x', depthMm: 100, points: px, plan: { energy: 6, fieldCm: [10, 10], ssdCm: 90, mu: 100 }, date: '2026-12-15', calcId: '1.2.3.dose' };
+  assert.ok(saveTpsCurve(j, { ...base, algId: xvmc }).record);
+  assert.ok(saveTpsCurve(j, { ...base, algId: xvmc, axis: 'y' }).record, 'тот же RT Dose у того же алгоритма — можно (PDD, X, Y)');
+  const e1 = saveTpsCurve(j, { ...base, algId: cc });
+  assert.match(e1.error ?? '', /XVMC/, 'тот же RT Dose под другим алгоритмом');
+  assert.ok(calcConflict(j, s.id, cc, '1.2.3.dose'));
+  assert.equal(calcConflict(j, s.id, xvmc, '1.2.3.dose'), null);
+  // выгружен заново (другой UID), но кривая та же — тоже ошибка
+  const e2 = saveTpsCurve(j, { ...base, algId: cc, calcId: '1.2.3.other' });
+  assert.match(e2.error ?? '', /тот же расчёт|same calculation/);
+  assert.ok(twinCurve(j, s.id, { algId: cc, beamId: 'b6', key: 'x@100@10x10@s90', points: px }));
+  // другой алгоритм — другая кривая: проходит
+  const pcc = px.map((p) => ({ x: p.x, y: p.y * 1.003 }));
+  assert.ok(saveTpsCurve(j, { ...base, algId: cc, calcId: '1.2.3.cc', points: pcc }).record);
+  // запись проверки: тот же RT Dose у CC — ошибка
+  const rec = { tpsId: s.id, beamId: 'b6', test: '5.4', date: '2026-12-15', plan: base.plan, axis: 'x', depthMm: 100, meas: px };
+  const bx = (date) => ({ kind: 'base', text: 'база', base: { kind: 'profile', key: 'x@100@10x10@s90', date } });
+  assert.match(recordTpsCurveCheck(j, { ...rec, algId: cc, calc: px, source: bx('2026-12-01'), calcSource: { kind: 'rtdose', id: '1.2.3.dose' } }).error ?? '', /XVMC/);
+  const r1 = recordTpsCurveCheck(j, { ...rec, algId: xvmc, calc: px, source: bx('2026-12-01'), calcSource: { kind: 'rtdose', id: '1.2.3.dose', software: '6.1.4.0' } });
+  assert.ok(r1.record, r1.error);
+  assert.equal(r1.record.curve.calc.id, '1.2.3.dose');
+  assert.equal(r1.record.curve.source.base.date, '2026-12-01');
+  // CC сравнивали с другой версией базы — замечание
+  assert.ok(recordTpsCurveCheck(j, { ...rec, algId: cc, calc: pcc, source: bx('2026-12-10'), calcSource: { kind: 'rtdose', id: '1.2.3.cc' } }).record);
+  let notes = curveBaseNotes(j, s.id);
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].level, 'warn');
+  // обе — по одной базе
+  recordTpsCurveCheck(j, { ...rec, algId: xvmc, date: '2026-12-16', calc: px, source: bx('2026-12-10'), calcSource: { kind: 'rtdose', id: '1.2.3.dose' } }, { today: '2026-12-16' });
+  notes = curveBaseNotes(j, s.id);
+  assert.equal(notes[0].level, 'ok');
+  // база заменена после проверки
+  j.machines[0].beams[0].scanBase = { profiles: { 'x@100@10x10@s90': { date: '2026-12-20', curve: [] } } };
+  notes = curveBaseNotes(j, s.id);
+  assert.equal(notes[0].level, 'warn');
+  assert.match(notes[0].text, /заменена|replaced/);
+  const n = normalizeJournal(JSON.parse(JSON.stringify(j)));
+  assert.equal(n.tpsSystems[0].curves.find((c) => c.algId === xvmc).calcId, '1.2.3.dose');
 });

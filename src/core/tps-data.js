@@ -94,7 +94,7 @@ export function normalizeTpsSystems(list) {
       s.algorithms = (Array.isArray(x.algorithms) ? x.algorithms : []).filter((a) => a && typeof a === 'object').map((a) => ({ ...ALG_DEFAULTS, ...a, id: a.id || newId('alg'), algo: a.algo in ALGORITHMS ? a.algo : 'other' }));
       s.beams = (Array.isArray(x.beams) ? x.beams : []).filter((id) => typeof id === 'string');
       // кривые расчёта, сохранённые у системы (с 0.93.1, core/tps-curves.js)
-      s.curves = (Array.isArray(x.curves) ? x.curves : []).filter((c) => c && typeof c === 'object' && Array.isArray(c.curve) && ['pdd', 'x', 'y'].includes(c.axis)).map((c) => ({ ...c, id: c.id || newId('tcv'), version: String(c.version ?? ''), key: String(c.key ?? '') }));
+      s.curves = (Array.isArray(x.curves) ? x.curves : []).filter((c) => c && typeof c === 'object' && Array.isArray(c.curve) && ['pdd', 'x', 'y'].includes(c.axis)).map((c) => ({ ...c, id: c.id || newId('tcv'), version: String(c.version ?? ''), key: String(c.key ?? ''), calcId: String(c.calcId ?? ''), software: String(c.software ?? '') }));
       s.na = x.na && typeof x.na === 'object' && !Array.isArray(x.na) ? Object.fromEntries(Object.entries(x.na).map(([k, v]) => [k, String(v ?? '')])) : {};
       for (const k of ['name', 'version', 'since', 'notes', 'retired']) s[k] = String(s[k] ?? '');
       return s;
