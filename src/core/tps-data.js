@@ -49,11 +49,16 @@ export const REGIONS = {
   enorm: { how: 'norm', unit: '%', name: () => L('доза (% от дозы нормировки на оси)', 'dose (% of the central-axis normalization dose)') },
   edta: { how: 'dta', unit: 'mm', name: () => L('расстояние до совпадения', 'distance to agreement') },
   red: { how: 'abs', unit: '', name: () => L('электронная плотность относительно воды', 'electron density relative to water') },
+  // IMRT/VMAT (с 0.94.0): камера в плане — % от предписанной дозы (MPPG 5.b, табл. 9); доза нормировки — предписанная
+  rxLow: { how: 'norm', unit: '%', name: () => L('мишень, малый градиент (% от предписанной дозы)', 'target, low gradient (% of prescribed dose)') },
+  rxHigh: { how: 'norm', unit: '%', name: () => L('высокий градиент, органы риска (% от предписанной дозы)', 'high gradient, organs at risk (% of prescribed dose)') },
 };
 
 const T = (id, kind, mode, title, regions, ref, extra = {}) => ({ id, kind, mode, title, regions, ref, ...extra });
 /**
- * Тесты MPPG 5.b. mode: 'points' — сравнение в точках; 'judge' — итог физика с описанием (формы — в следующих версиях).
+ * Тесты MPPG 5.b. mode: 'points' — сравнение в точках (и кривые — core/tps-curves.js); 'plan' — проверка плана IMRT/VMAT:
+ * камера в точках от предписанной дозы и γ-анализ распределения (core/tps-plan.js, с 0.94.0); 'judge' — итог физика с
+ * описанием (у прежних записей 7.1–7.5).
  * regions — { область: допуск по источнику } (null — источник числа не даёт, допуск задаёт физик).
  */
 export const TESTS = [
@@ -68,11 +73,11 @@ export const TESTS = [
   T('5.9', 'photon', 'points', () => L('Динамический (виртуальный) клин', 'Nonphysical wedge fluence modifiers'), { high1: 2, highN: 5, pen: 2, tail: 3 }, () => L(`${MPPG}, табл. 5, 6`, `${MPPG}, Tables 5, 6`)),
   T('6.1', 'photon', 'points', () => L('Электронная плотность по КТ против известной', 'TPS-reported electron density against known values'), { red: 0.02 }, () => L(`${MPPG}, табл. 7; ${TECDOC}, прил. A, случай 2`, `${MPPG}, Table 7; ${TECDOC}, App. A, case 2`)),
   T('6.2', 'photon', 'points', () => L('Доза за лёгочной неоднородностью', 'Heterogeneity correction distal to lung'), { local: 3 }, () => L(`${MPPG}, табл. 7, разд. 6.2`, `${MPPG}, Table 7, Sec. 6.2`), { hetero: true }),
-  T('7.1', 'photon', 'judge', () => L('PDD малого поля (< 2×2 см)', 'Small-field PDD (< 2×2 cm)'), {}, () => L(`${MPPG}, табл. 8, 9`, `${MPPG}, Tables 8, 9`)),
-  T('7.2', 'photon', 'judge', () => L('Выход малых полей МЛК', 'Output of small MLC-defined fields'), {}, () => L(`${MPPG}, табл. 8, 9, разд. 7.2`, `${MPPG}, Tables 8, 9, Sec. 7.2`)),
-  T('7.3', 'photon', 'judge', () => L('Тесты TG-119', 'TG-119 tests'), {}, () => L(`${MPPG}, табл. 8, 9`, `${MPPG}, Tables 8, 9`)),
-  T('7.4', 'photon', 'judge', () => L('Клинические планы (не меньше двух)', 'Clinical tests (at least two plans)'), {}, () => L(`${MPPG}, табл. 8, 9`, `${MPPG}, Tables 8, 9`)),
-  T('7.5', 'photon', 'judge', () => L('Внешняя проверка (антропоморфный фантом)', 'External review (anthropomorphic phantom)'), {}, () => L(`${MPPG}, табл. 8, 9`, `${MPPG}, Tables 8, 9`)),
+  T('7.1', 'photon', 'points', () => L('PDD малого поля (< 2×2 см)', 'Small-field PDD (< 2×2 cm)'), { high1: null }, () => L(`${MPPG}, табл. 8, разд. 7.1 (числа допуска нет)`, `${MPPG}, Table 8, Sec. 7.1 (no tolerance figure)`)),
+  T('7.2', 'photon', 'points', () => L('Выход малых полей МЛК', 'Output of small MLC-defined fields'), { local: 2 }, () => L(`${MPPG}, табл. 8, разд. 7.2, рек. 3`, `${MPPG}, Table 8, Sec. 7.2, rec. 3`)),
+  T('7.3', 'photon', 'plan', () => L('Тесты TG-119 (голова-шея, C-образная мишень)', 'TG-119 tests (head and neck, C-shape)'), { rxLow: 2, rxHigh: 3 }, () => L(`${MPPG}, табл. 8, 9, разд. 7.2, рек. 5, 6`, `${MPPG}, Tables 8, 9, Sec. 7.2, recs 5, 6`), { plans: 2, gamma: true }),
+  T('7.4', 'photon', 'plan', () => L('Клинические планы (не меньше двух)', 'Clinical tests (at least two plans)'), { rxLow: 2, rxHigh: 3 }, () => L(`${MPPG}, табл. 8, 9, разд. 7.2, рек. 5, 6`, `${MPPG}, Tables 8, 9, Sec. 7.2, recs 5, 6`), { plans: 2, gamma: true }),
+  T('7.5', 'photon', 'plan', () => L('Внешняя проверка (антропоморфный фантом)', 'External review (anthropomorphic phantom)'), { rxLow: 5 }, () => L(`${MPPG}, табл. 8, 9, разд. 7.2, рек. 7`, `${MPPG}, Tables 8, 9, Sec. 7.2, rec. 7`), { plans: 2, e2e: true }),
   T('8.1', 'electron', 'points', () => L('Доза на МЕ в условиях калибровки', 'Dose per MU under calibration conditions'), { local: 0.5 }, () => L(`${MPPG}, табл. 10`, `${MPPG}, Table 10`), { prefill: 'cal', unit: () => L('сГр/МЕ', 'cGy/MU') }),
   T('8.2', 'electron', 'points', () => L('Фигурные вырезки при обычном и увеличенном РИП', 'Custom cutouts at standard and extended SSD'), { enorm: 3, edta: 3 }, () => L(`${MPPG}, табл. 10, разд. 8.2`, `${MPPG}, Table 10, Sec. 8.2`)),
   T('8.3', 'electron', 'points', () => L('Неровная поверхность и косое падение', 'Surface irregularities and obliquity'), { enorm: 5 }, () => L(`${MPPG}, табл. 10, разд. 8.2`, `${MPPG}, Table 10, Sec. 8.2`)),

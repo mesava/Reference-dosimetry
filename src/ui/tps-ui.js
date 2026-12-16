@@ -12,6 +12,7 @@ import {
 } from '../core/tps.js';
 import { CURVE_TESTS, isCurveTest, tpsFileCurves, saveTpsCurve, removeTpsCurve, tpsCurvesOf, unpackGy, readDicomFile, doseInfo, planBeams, pairCheck, tpsCurve, dosePerMu, depthOfMax, compareTpsCurve, recordTpsCurveCheck, SKIP_REASONS, TAIL_MM, algorithmNameWarning, systemWarnings, calcConflict, curveBaseNotes } from '../core/tps-curves.js';
 import { parseMeasurement } from '../core/bd-import.js';
+import { TECHNIQUES, gammaRow, comparePlan, recordTpsPlanCheck, plansDone, gammaSetup, ratioNote } from '../core/tps-plan.js';
 import { pddCurves, curveLabel, depthBasesOf, pddKeyText, parsePddKey, unpackCurve } from '../core/depth-dose.js';
 import { profileCurves, profileBasesOf, parseProfileKey, profileAxisText } from '../core/scan-profile.js';
 import { scatterChart, legendSwatch } from './chart.js';
@@ -24,9 +25,9 @@ import { fmtDate } from './journal-common.js';
 import { tpsTip } from './tps-tips.js';
 
 const KEY = 'reference-dosimetry.tps';
-const SHEETS = ['systems', 'registry', 'points', 'curves'];
+const SHEETS = ['systems', 'registry', 'points', 'curves', 'plans'];
 const emptyRow = () => ({ label: '', region: '', calc: '', meas: '' });
-const DRAFT = { tpsId: '', algId: '', beamId: '', test: '5.1', date: '', staff: '', notes: '', conditions: '', norm: '', tol: {}, rows: [emptyRow(), emptyRow(), emptyRow()], verdict: '', naReason: '', stash: {}, cMeas: '', cNormMode: '', cNormAt: '', cHigh: 'high1', cMuDepth: '', cCalcSrc: 'rt', cCalc: '', cSaveDepth: '' };
+const DRAFT = { tpsId: '', algId: '', beamId: '', test: '5.1', date: '', staff: '', notes: '', conditions: '', norm: '', tol: {}, rows: [emptyRow(), emptyRow(), emptyRow()], verdict: '', naReason: '', stash: {}, cMeas: '', cNormMode: '', cNormAt: '', cHigh: 'high1', cMuDepth: '', cCalcSrc: 'rt', cCalc: '', cSaveDepth: '', pName: '', pTech: 'vmat', pDevice: '', gamma: [], gDose: '3', gDta: '2', gLocal: '', gThr: '10', gNorm: 'ref', gFrame: 'iso', gShift: ['', '', ''] };
 let draft = structuredClone(DRAFT);
 let sheet = 'systems';
 let statusEl = null;
@@ -75,7 +76,7 @@ const chip = (st) => {
 };
 
 /** Текущий выбор: система, алгоритм, пучок, тест (недоступные заменяются первыми подходящими). */
-function current(j, { curves = false } = {}) {
+function current(j, { curves = false, plans = false, points = false } = {}) {
   const systems = j.tpsSystems ?? [];
   const tps = systems.find((s) => s.id === draft.tpsId) ?? systems.find((s) => !isRetired(s)) ?? systems[0] ?? null;
   const algs = tps?.algorithms ?? [];
@@ -83,7 +84,8 @@ function current(j, { curves = false } = {}) {
   const kinds = ALGORITHMS[alg?.algo]?.kinds ?? [];
   const beams = tps ? tpsBeams(j, tps).filter((b) => kinds.includes(b.kind)) : [];
   const beam = beams.find((b) => b.beam.id === draft.beamId) ?? beams[0] ?? null;
-  const tests = beam ? testsFor(beam.kind).filter((t) => !curves || isCurveTest(t.id)) : [];
+  // листы показывают свои тесты: кривые, планы IMRT/VMAT (7.3–7.5) или остальные — в точках
+  const tests = beam ? testsFor(beam.kind).filter((t) => (curves ? isCurveTest(t.id) : plans ? t.mode === 'plan' : points ? t.mode !== 'plan' : true)) : [];
   const test = tests.find((t) => t.id === draft.test) ?? tests[0] ?? null;
   draft.tpsId = tps?.id ?? '';
   draft.algId = alg?.id ?? '';
@@ -98,6 +100,7 @@ function sheetsNav() {
     ['registry', 'tps/registry', L('Реестр тестов', 'Test registry')],
     ['points', 'tps/points', L('Сравнение в точках', 'Point comparison')],
     ['curves', 'tps/curves', L('Кривые из RT Dose', 'Curves from RT Dose')],
+    ['plans', 'tps/plans', 'IMRT/VMAT'],
   ];
   return `<nav class="kv-pages" aria-label="${esc(L('Листы раздела', 'Section sheets'))}">${items.map(([k, to, t]) => `<a href="#${to}" data-goto="${to}" data-state="none"${k === sheet ? ' aria-current="page"' : ''}>${esc(t)}</a>`).join('')}</nav>`;
 }
@@ -200,6 +203,7 @@ function needSystemHtml(j, c) {
 
 function tolSummary(t) {
   if (t.mode === 'judge') return L('оценка физика', 'physicist judgement');
+  if (t.mode === 'plan') return `${Object.entries(t.regions).map(([r, v]) => tolText(v, r)).join(' / ')}${t.gamma ? ` · γ 3 %/2 ${L('мм', 'mm')} > 95 %` : ''}`;
   return Object.entries(t.regions).map(([r, v]) => (fin(v) ? tolText(v, r) : L('без числа', 'no figure'))).join(' / ');
 }
 
@@ -216,10 +220,10 @@ function registryHtml(j) {
   const tables = reg.kinds
     .map((k) => `<h3 class="tps-h3">${esc(k.kind === 'electron' ? L('Электроны', 'Electrons') : L('Фотоны', 'Photons'))}</h3>
       <div class="table-wrap"><table class="factors tps-reg"><thead><tr><th>${esc(L('Тест', 'Test'))}</th><th>${esc(L('Допуск', 'Tolerance'))}</th>${k.beams.map((b) => `<th class="v"><span class="nocase">${esc(b.beam.name || L('пучок', 'beam'))}</span></th>`).join('')}</tr></thead><tbody>${k.tests
-        .map((row) => `<tr><td><b>${esc(row.test.id)}</b> ${esc(row.test.title())}${row.test.mode === 'judge' ? ` <small class="muted">(${esc(L('IMRT/VMAT — оценка физика', 'IMRT/VMAT: physicist judgement'))})</small>` : ''}</td><td class="tps-tol"><small>${esc(tolSummary(row.test))}</small></td>${row.cells
+        .map((row) => `<tr><td><b>${esc(row.test.id)}</b> ${esc(row.test.title())}${row.test.mode === 'plan' ? ` <small class="muted">(${esc(L('лист «IMRT/VMAT»', 'IMRT/VMAT sheet'))})</small>` : ''}</td><td class="tps-tol"><small>${esc(tolSummary(row.test))}</small></td>${row.cells
           .map((cell) => {
             const [cls, t] = (STATUS_CHIP[cell.status] ?? STATUS_CHIP.none)();
-            const label = cell.status === 'na' ? L('н/п', 'n/a') : cell.last ? fmtDate(cell.last.date) : '—';
+            const label = cell.status === 'na' ? L('н/п', 'n/a') : cell.last ? `${fmtDate(cell.last.date)}${cell.plansNeed ? ` · ${cell.plans}/${cell.plansNeed}` : ''}` : '—';
             const title = cell.status === 'na' ? `${t}: ${cell.reason}` : cell.last ? `${t}${cell.n > 1 ? L(`; проверок: ${cell.n}`, `; checks: ${cell.n}`) : ''}` : t;
             return `<td class="v"><button type="button" class="tps-cell chip ${cls}" data-tps-cell="${esc(row.test.id)}" data-beam="${esc(cell.beamId)}" title="${esc(title)}">${cell.status === 'pass' ? '✓ ' : cell.status === 'out' ? '! ' : ''}${esc(label)}</button></td>`;
           })
@@ -294,7 +298,7 @@ function calHint(j, c) {
 }
 
 function pointsHtml(j) {
-  const c = current(j);
+  const c = current(j, { points: true });
   const need = needSystemHtml(j, c);
   const sel = `<section class="start-card plates-card"><h2><span class="step-no">1</span> ${esc(L('Что проверяется', 'What is checked'))}</h2><div class="grid">${selectorHtml(c, { withBeam: true, withTest: true })}</div>`;
   if (need || !c.test) return `${introHtml()}<div class="sc-layout">${sel}</section>${need}</div>`;
@@ -822,10 +826,10 @@ function recordCurve() {
 
 /** Пересчитать δ и итог без перерисовки полей ввода. */
 function updateCalc() {
-  if (sheet !== 'points') return;
+  if (sheet !== 'points' && sheet !== 'plans') return;
   const j = getJournal();
-  const c = current(j);
-  const res = calcNow(c);
+  const c = current(j, { points: sheet === 'points', plans: sheet === 'plans' });
+  const res = sheet === 'plans' ? planNow(c) : calcNow(c);
   if (!res) return;
   for (const tr of document.querySelectorAll('.tps-rows tbody tr[data-i]')) {
     const r = res.rows[Number(tr.dataset.i)];
@@ -835,7 +839,232 @@ function updateCalc() {
     if (tol) tol.textContent = tolText(r?.tol, r?.region);
   }
   const sum = $('#tps-sum');
-  if (sum) sum.innerHTML = summaryHtml(res);
+  if (sum) sum.innerHTML = sheet === 'plans' ? planSummaryHtml(res, c.test) : summaryHtml(res);
+}
+
+// ------------------------------------------------------------ лист «IMRT/VMAT» (тесты 7.3–7.5, с 0.94.0)
+// Камера в точках (от предписанной дозы) и строки γ — вручную из отчёта любой системы (вариант А) или своя 3D-γ:
+// RT Dose системы против измеренного объёма, выгруженного как RT Dose (вариант Б). Файлы — только в памяти страницы,
+// в журнал идут итоги.
+let g3 = { calc: null, calcFile: '', plan: null, planFile: '', meas: null, measFile: '', running: false, done: 0, total: 0, result: null };
+
+const gammaRows = () => (Array.isArray(draft.gamma) ? draft.gamma : []);
+const toBool = (v) => v === true || v === 'true' || v === '1';
+function planNow(c) {
+  if (!c.test || c.test.mode !== 'plan') return null;
+  const gamma = gammaRows().map((g) => ({ ...g, dose: parseNumber(g.dose), dta: parseNumber(g.dta), threshold: parseNumber(g.threshold), pass: parseNumber(g.pass), local: toBool(g.local) }));
+  return comparePlan(c.test.id, { rows: draft.rows, rx: draft.norm, tol: draft.tol, gamma });
+}
+
+/** Обновить итог строк γ и плана без перерисовки полей ввода. */
+function updateGammaCells() {
+  const j = getJournal();
+  const c = current(j, { plans: true });
+  for (const [i, g] of gammaRows().entries()) {
+    const cell = document.querySelector(`[data-gst="${i}"]`);
+    if (!cell) continue;
+    const [cls, t] = (GAMMA_ST[gammaRow({ ...g, dose: parseNumber(g.dose), dta: parseNumber(g.dta), threshold: parseNumber(g.threshold), pass: parseNumber(g.pass), local: toBool(g.local) }).status] ?? GAMMA_ST.none)();
+    cell.innerHTML = `<span class="${cls}">${esc(t)}</span>`;
+  }
+  const sum = $('#tps-sum');
+  if (sum) sum.innerHTML = planSummaryHtml(planNow(c), c.test);
+}
+
+const GAMMA_ST = { pass: () => ['st-ok', L('> 95 %', '> 95%')], out: () => ['st-out', L('≤ 95 %', '≤ 95%')], info: () => ['', L('справочно', 'for reference')], none: () => ['', '—'] };
+function gammaTableHtml(c, res) {
+  const rows = gammaRows();
+  const st = res?.error ? [] : rows.map((g) => gammaRow({ ...g, dose: parseNumber(g.dose), dta: parseNumber(g.dta), threshold: parseNumber(g.threshold), pass: parseNumber(g.pass), local: toBool(g.local) }));
+  const body = rows
+    .map((g, i) => {
+      const [cls, t] = (GAMMA_ST[st[i]?.status] ?? GAMMA_ST.none)();
+      const src = g.source === 'calc' ? L('своя 3D-γ', 'own 3D γ') : L('отчёт', 'report');
+      return `<tr data-gi="${i}">
+        <td class="v"><input type="text" class="tps-in num" inputmode="decimal" data-g="${i}" data-f="dose" value="${esc(g.dose ?? '')}" aria-label="${esc(L('Доза, %', 'Dose, %'))}"></td>
+        <td class="v"><input type="text" class="tps-in num" inputmode="decimal" data-g="${i}" data-f="dta" value="${esc(g.dta ?? '')}" aria-label="DTA"></td>
+        <td><select data-g="${i}" data-f="local" aria-label="${esc(L('Нормировка', 'Normalization'))}">${opt('', L('глобальная', 'global'), toBool(g.local) ? 'true' : '')}${opt('true', L('локальная', 'local'), toBool(g.local) ? 'true' : '')}</select></td>
+        <td class="v"><input type="text" class="tps-in num" inputmode="decimal" data-g="${i}" data-f="threshold" value="${esc(g.threshold ?? '')}" aria-label="${esc(L('Порог, %', 'Threshold, %'))}"></td>
+        <td class="v"><input type="text" class="tps-in num" inputmode="decimal" data-g="${i}" data-f="pass" value="${esc(g.pass ?? '')}" aria-label="${esc(L('Прошло, %', 'Passed, %'))}"></td>
+        <td><small>${esc(src)}</small></td>
+        <td class="v" data-gst="${i}"><span class="${cls}">${esc(t)}</span></td>
+        <td><button type="button" class="link-btn" data-tps-g-del="${i}" aria-label="${esc(L('Удалить строку', 'Delete the row'))}">×</button></td></tr>`;
+    })
+    .join('');
+  return `<div class="table-wrap"><table class="factors tps-gamma"><thead><tr><th class="v">${esc(L('Доза, %', 'Dose, %'))}</th><th class="v"><span class="nocase">DTA</span>, ${esc(L('мм', 'mm'))}</th><th>${esc(L('Нормировка', 'Normalization'))}</th><th class="v">${esc(L('Порог, %', 'Threshold, %'))}</th><th class="v"><span${tpsTip('gamma')}>${esc(L('Прошло', 'Passed'))} <span class="nocase">γ ≤ 1</span>, %</span></th><th>${esc(L('Откуда', 'Source'))}</th><th class="v">${esc(L('Итог', 'Result'))}</th><th></th></tr></thead><tbody>${body || `<tr><td colspan="8" class="muted">${esc(L('Строк нет: добавьте строку и перенесите итог γ из отчёта.', 'No rows: add a row and copy the γ result from the report.'))}</td></tr>`}</tbody></table></div>`;
+}
+
+function planSummaryHtml(res, t) {
+  if (!res) return '';
+  if (res.error) return `<p class="jlink-st error">${esc(res.error)}</p>`;
+  const pts = res.rows.some((r) => fin(r.dev)) ? summaryHtml({ ...res, status: res.meanOut ? 'out' : res.regions.some((g) => !fin(g.tol)) ? 'notol' : res.regions.some((g) => g.nOut) ? 'out' : 'pass', n: res.regions.reduce((a, g) => a + g.n, 0) }) : '';
+  const mean = res.meanOut ? `<p class="jlink-st error">${esc(L('Среднее отклонение камеры в мишени больше допуска точки (MPPG 5.b, разд. 7.2, рек. 5: не больше 2 %, лучше < 1,5 %).', 'The mean chamber deviation in the target exceeds the point tolerance (MPPG 5.b, Sec. 7.2, rec. 5: at most 2%, preferably < 1.5%).'))}</p>` : '';
+  const finals = res.gamma.filter((g) => g.final);
+  const gline = t?.gamma
+    ? finals.length
+      ? L(`γ 3 %/2 мм (глобально, порог 10 %): ${finals.map((g) => `${fmt(g.pass, 1)} %`).join(', ')} — нужно больше 95 %.`, `γ 3%/2 mm (global, 10% threshold): ${finals.map((g) => `${fmt(g.pass, 1)}%`).join(', ')}; more than 95% is required.`)
+      : L('Решающей строки γ (3 %/2 мм, глобально, порог 10 %) нет — итог по камере или решение физика.', 'No deciding γ row (3%/2 mm, global, 10% threshold): the result is by the chamber or the physicist’s decision.')
+    : L('У сквозной проверки решает доза в мишени (5 % от предписанной); γ — справочно.', 'For the end-to-end test the target dose decides (5% of prescribed); γ is for reference.');
+  return `${pts}${mean}<p class="sub-hint">${esc(gline)}</p><p class="tps-result">${esc(L('Итог плана', 'Plan result'))}: ${chip(res.status)}</p>`;
+}
+
+function g3ResultHtml() {
+  const r = g3.result;
+  if (g3.running) return `<p class="tps-result">${esc(L(`Считается γ: срез ${g3.done} из ${g3.total}…`, `Calculating γ: slice ${g3.done} of ${g3.total}…`))}</p>`;
+  if (!r) return '';
+  if (r.error) return `<p class="jlink-st error">${esc(r.error)}</p>`;
+  const cr = r.criteria;
+  const lv = r.levels.map((l) => `<tr><td>${esc(L(`≥ ${l.pct} % максимума`, `≥ ${l.pct}% of maximum`))}</td><td class="v">${l.n}</td><td class="v">${esc(fmt(l.passPct, 1))} %</td></tr>`).join('');
+  const note = ratioNote(r);
+  return `<p class="tps-result">γ ${esc(`${fmt(cr.dose, 1)} %/${fmt(cr.dta, 1)} ${L('мм', 'mm')}, ${cr.local ? L('локально', 'local') : L('глобально', 'global')}, ${L('порог', 'threshold')} ${fmt(cr.threshold, 0)} %`)}: <b>${esc(fmt(r.passPct, 1))} %</b> <small class="muted">${esc(L(`(${r.pass} из ${r.n} точек${r.outside ? `; вне сетки расчёта — ${r.outside}` : ''})`, `(${r.pass} of ${r.n} points${r.outside ? `; outside the calculation grid: ${r.outside}` : ''})`))}</small></p>
+    <p class="sub-hint">${esc(L(`Максимум измерения ${fmt(r.refMax, 3)} Гр, расчёта ${fmt(r.evalMax, 3)} Гр; доза нормировки ${fmt(r.normGy, 3)} Гр. Измерение/расчёт выше 50 % максимума: медиана ${fmt(r.ratio.median, 3)} (5–95 %: ${fmt(r.ratio.p5, 3)}–${fmt(r.ratio.p95, 3)}).`, `Measurement maximum ${fmt(r.refMax, 3)} Gy, calculation ${fmt(r.evalMax, 3)} Gy; normalization dose ${fmt(r.normGy, 3)} Gy. Measurement/calculation above 50% of maximum: median ${fmt(r.ratio.median, 3)} (5–95%: ${fmt(r.ratio.p5, 3)}–${fmt(r.ratio.p95, 3)}).`))}</p>
+    ${lv ? `<div class="table-wrap"><table class="factors tps-glevels"><thead><tr><th>${esc(L('Уровень дозы измерения', 'Measured dose level'))}</th><th class="v"><span class="nocase">n</span></th><th class="v">${esc(L('Прошло', 'Passed'))}</th></tr></thead><tbody>${lv}</tbody></table></div>` : ''}
+    ${note ? `<p class="jlink-st warn">${esc(note)}</p>` : ''}
+    <div class="actions"><button type="button" data-tps-act="g3-add">${esc(L('Добавить в таблицу γ', 'Add to the γ table'))}</button></div>`;
+}
+
+function g3CardHtml() {
+  const iso = g3.plan?.beams?.[0]?.iso;
+  const loaded = [g3.calcFile ? `${L('расчёт', 'calculation')}: ${g3.calcFile}` : L('расчёт не загружен', 'calculation not loaded'), g3.planFile ? `RT Plan: ${g3.planFile}` : '', g3.measFile ? `${L('измерение', 'measurement')}: ${g3.measFile}` : L('измерение не загружено', 'measurement not loaded')].filter(Boolean).join(' · ');
+  const isoTxt = Array.isArray(iso) && iso.length === 3 ? L(`Изоцентр плана: ${iso.map((v) => fmt(v, 1)).join('; ')} мм.`, `Plan isocenter: ${iso.map((v) => fmt(v, 1)).join('; ')} mm.`) : '';
+  const shift = (a, lab) => `<div class="field"><label for="tps_gs${a}">${esc(lab)}</label><input type="text" class="num" inputmode="decimal" id="tps_gs${a}" data-gs="${a}" value="${esc(draft.gShift?.[a] ?? '')}" placeholder="0"></div>`;
+  return `<section class="start-card plates-card"><h2><span class="step-no">4</span> <span${tpsTip('gamma3d')}>${esc(L('Своя 3D-γ по файлам', 'Own 3D γ from files'))}</span></h2>
+    <p class="sub-hint">${esc(L('Расчёт — RT Dose системы планирования (с RT Plan — для изоцентра); измерение — объём, выгруженный программой матрицы как RT Dose (VeriSoft: экспорт «O4D Calculation»). Опорные точки — узлы измерения выше порога, поиск — в расчёте. Файлы читаются только в этой вкладке; данные пациента из них не читаются и в журнал не идут.', 'Calculation: the planning system RT Dose (with RT Plan for the isocenter); measurement: the volume exported by the array software as RT Dose (VeriSoft: the “O4D Calculation” export). Reference points are the measurement nodes above the threshold; the search is in the calculation. The files are read only in this tab; no patient data are read from them or written to the journal.'))}</p>
+    <div class="grid">
+      <div class="field span-2"><label for="tps_gcalc">${esc(L('Расчёт: RT Dose и RT Plan (.dcm)', 'Calculation: RT Dose and RT Plan (.dcm)'))}</label><input type="file" id="tps_gcalc" data-tps-file="g-calc" accept=".dcm,application/dicom" multiple></div>
+      <div class="field span-2"><label for="tps_gmeas">${esc(L('Измерение: RT Dose экспорта (.dcm)', 'Measurement: exported RT Dose (.dcm)'))}</label><input type="file" id="tps_gmeas" data-tps-file="g-meas" accept=".dcm,application/dicom"></div>
+    </div>
+    <p class="tps-files"><small>${esc(loaded)} ${esc(isoTxt)}</small></p>
+    <div class="grid">
+      <div class="field span-2"><label for="tps_gframe">${esc(L('Координаты измерения', 'Measurement coordinates'))}</label><select id="tps_gframe" data-c="gFrame">${opt('iso', L('от изоцентра плана (VeriSoft)', 'from the plan isocenter (VeriSoft)'), draft.gFrame)}${opt('patient', L('в системе пациента, как у расчёта', 'in the patient system, as the calculation'), draft.gFrame)}</select></div>
+      ${shift(0, L('Сдвиг X (LR), мм', 'Shift X (LR), mm'))}${shift(1, L('Сдвиг Y (TG), мм', 'Shift Y (TG), mm'))}${shift(2, L('Сдвиг Z (SD), мм', 'Shift Z (SD), mm'))}
+    </div>
+    <div class="grid">
+      <div class="field"><label for="tps_gd">${esc(L('Доза, %', 'Dose, %'))}</label><input type="text" class="num" inputmode="decimal" id="tps_gd" data-c="gDose" value="${esc(draft.gDose)}"></div>
+      <div class="field"><label for="tps_gt">${esc(L('DTA, мм', 'DTA, mm'))}</label><input type="text" class="num" inputmode="decimal" id="tps_gt" data-c="gDta" value="${esc(draft.gDta)}"></div>
+      <div class="field"><label for="tps_gl">${esc(L('Нормировка', 'Normalization'))}</label><select id="tps_gl" data-c="gLocal">${opt('', L('глобальная', 'global'), draft.gLocal)}${opt('true', L('локальная', 'local'), draft.gLocal)}</select></div>
+      <div class="field"><label for="tps_gth">${esc(L('Порог, % максимума измерения', 'Threshold, % of measured maximum'))}</label><input type="text" class="num" inputmode="decimal" id="tps_gth" data-c="gThr" value="${esc(draft.gThr)}"></div>
+      <div class="field span-2"><label for="tps_gn">${esc(L('Глобальная доза — от максимума', 'Global dose: of the maximum of'))}</label><select id="tps_gn" data-c="gNorm">${opt('ref', L('измерения', 'the measurement'), draft.gNorm)}${opt('eval', L('расчёта', 'the calculation'), draft.gNorm)}</select></div>
+    </div>
+    <div class="actions"><button type="button" class="primary" data-tps-act="g3-run"${g3.calc && g3.meas && !g3.running ? '' : ' disabled'}>${esc(L('Посчитать γ', 'Calculate γ'))}</button></div>
+    <div id="tps-g3">${g3ResultHtml()}</div></section>`;
+}
+
+function plansHtml(j) {
+  const c = current(j, { plans: true });
+  const need = needSystemHtml(j, c);
+  const sel = `<section class="start-card plates-card"><h2><span class="step-no">1</span> ${esc(L('Что проверяется', 'What is checked'))}</h2><div class="grid">${selectorHtml(c, { withBeam: true, withTest: true })}</div>`;
+  if (need || !c.test) return `${introHtml()}<div class="sc-layout">${sel}</section>${need}${!need && !c.test ? `<section class="start-card plates-card"><p class="start-when">${esc(L('Тесты IMRT/VMAT — только для пучков фотонов.', 'IMRT/VMAT tests apply to photon beams only.'))}</p></section>` : ''}</div>`;
+  const t = c.test;
+  const na = c.tps.na[cellKey(c.alg.id, c.beam.beam.id, t.id)];
+  const res = planNow(c);
+  const done = plansDone((j.tpsChecks ?? []).filter((x) => x.tpsId === c.tps.id && x.algId === c.alg.id && x.beamId === c.beam.beam.id), t.id);
+  const names = t.id === '7.3' ? [L('TG-119 голова-шея', 'TG-119 head and neck'), L('TG-119 C-образная мишень', 'TG-119 C-shape')] : [];
+  const head = `${sel}
+    <p class="tps-test"><b>${esc(t.id)}</b> ${esc(t.title())}. <span${tpsTip('plan')}>${esc(L('Допуск', 'Tolerance'))}</span>: ${esc(Object.entries(t.regions).map(([r, v]) => `${REGIONS[r].name()} — ${tolText(v, r)}`).join('; '))}${t.gamma ? esc(L('; γ 3 %/2 мм, глобально, порог 10 % — больше 95 % точек', '; γ 3%/2 mm, global, 10% threshold: more than 95% of points')) : ''}. <small class="src">${esc(t.ref())}</small></p>
+    <p class="sub-hint">${esc(L(`Записано планов: ${done} из ${t.plans ?? 1} (MPPG 5.b просит не меньше двух). Каждая техника (VMAT, IMRT) и энергия проверяется отдельно.`, `Plans recorded: ${done} of ${t.plans ?? 1} (MPPG 5.b asks for at least two). Each technique (VMAT, IMRT) and energy is validated separately.`))}</p>
+    ${na ? `<p class="jlink-st warn">${esc(L(`Отмечен как неприменимый: ${na}.`, `Marked as not applicable: ${na}.`))} <button type="button" class="link-btn" data-tps-act="na-off">${esc(L('Снять отметку', 'Remove the mark'))}</button></p>` : ''}
+    <div class="grid">
+      <div class="field span-2"><label for="tps_pname">${esc(L('План или случай', 'Plan or case'))}</label><input type="text" id="tps_pname" data-d="pName" value="${esc(draft.pName)}" list="tps_pnames">${names.length ? `<datalist id="tps_pnames">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>` : ''}</div>
+      <div class="field"><label for="tps_ptech">${esc(L('Техника', 'Technique'))}</label><select id="tps_ptech" data-d="pTech">${Object.entries(TECHNIQUES).map(([k, f]) => opt(k, f(), draft.pTech)).join('')}</select></div>
+      <div class="field"><label for="tps_date">${esc(L('Дата проверки', 'Check date'))}</label><input type="date" id="tps_date" data-d="date" value="${esc(draft.date || today())}"></div>
+      <div class="field span-2"><label for="tps_pdev">${esc(L('Детекторы и фантом', 'Detectors and phantom'))}</label><input type="text" id="tps_pdev" data-d="pDevice" value="${esc(draft.pDevice)}" placeholder="${esc(L('например, Octavius 4D 1500, VeriSoft; камера 0,125 см³', 'e.g. Octavius 4D 1500, VeriSoft; 0.125 cm³ chamber'))}"></div>
+      <div class="field span-2"><label for="tps_staff">${esc(L('Сотрудники', 'Staff'))}</label><div class="combo" data-list="staff"><input type="text" id="tps_staff" data-d="staff" value="${esc(draft.staff)}"></div></div>
+    </div></section>`;
+  const chamber = `<section class="start-card plates-card"><h2><span class="step-no">2</span> ${esc(L('Камера в точках', 'Chamber at points'))}</h2>
+    <div class="grid"><div class="field"><label for="tps_rx"><span${tpsTip('rx')}>${esc(L('Предписанная доза за фракцию, Гр', 'Prescribed dose per fraction, Gy'))}</span></label><input type="text" class="num" inputmode="decimal" id="tps_rx" data-d="norm" value="${esc(draft.norm)}"></div></div>
+    ${tolFieldsHtml(t, { noNorm: true })}
+    ${rowsHtml(c, res?.error ? null : res)}
+    <div class="actions"><button type="button" data-tps-act="row-add">${esc(L('Добавить точку', 'Add a point'))}</button><button type="button" data-tps-act="rows-clear">${esc(L('Очистить точки', 'Clear the points'))}</button></div>
+    <p class="sub-hint">${esc(L('Доза — в Гр за фракцию. Отклонение — в % от предписанной дозы: (расчёт − измерение)/предписанная (MPPG 5.b, табл. 9). Точки в мишени с малым градиентом и в области органов риска отмечаются отдельно.', 'Dose in Gy per fraction. The deviation is in % of the prescribed dose: (calculation − measurement)/prescribed (MPPG 5.b, Table 9). Points in the low-gradient target and in the organ-at-risk region are marked separately.'))}</p></section>`;
+  const gam = `<section class="start-card plates-card"><h2><span class="step-no">3</span> ${esc(L('γ-анализ распределения — из отчёта', 'Distribution γ analysis — from the report'))}</h2>
+    ${gammaTableHtml(c, res)}
+    <div class="actions"><button type="button" data-tps-act="g-add">${esc(L('Добавить строку γ', 'Add a γ row'))}</button></div>
+    <p class="sub-hint">${esc(L('Перенесите итог из отчёта программы матрицы (VeriSoft, SNC Patient, myQA, Portal Dosimetry и др.): критерий, нормировку, порог и долю точек с γ ≤ 1. Решающая строка — 3 %/2 мм, глобально, порог 10 % (нужно больше 95 %); 2 %/2 мм, в том числе локально, — чтобы найти области расхождения (MPPG 5.b, разд. 7.2, рек. 6).', 'Copy the result from the array software report (VeriSoft, SNC Patient, myQA, Portal Dosimetry, etc.): criterion, normalization, threshold and the share of points with γ ≤ 1. The deciding row is 3%/2 mm, global, 10% threshold (more than 95% required); 2%/2 mm, including local, is for finding areas of disagreement (MPPG 5.b, Sec. 7.2, rec. 6).'))}</p></section>`;
+  const verdict = `<section class="start-card plates-card"><h2><span class="step-no">5</span> <span${tpsTip('verdict')}>${esc(L('Итог и запись в журнал', 'Result and journal record'))}</span></h2>
+    <div id="tps-sum">${planSummaryHtml(res, t)}</div>
+    <div class="grid">
+      <div class="field span-2"><label for="tps_verdict">${esc(L('Решение физика', 'Physicist decision'))}</label><select id="tps_verdict" data-d="verdict">${opt('', L('по допуску (автоматически)', 'by tolerance (automatic)'), draft.verdict)}${opt('accept', L('принято', 'accepted'), draft.verdict)}${opt('reject', L('не принято', 'not accepted'), draft.verdict)}</select></div>
+      <div class="field span-2"><label for="tps_notes">${esc(L('Примечание, основание решения', 'Notes, reason for the decision'))}</label><input type="text" id="tps_notes" data-d="notes" value="${esc(draft.notes)}"></div>
+    </div>
+    <div class="actions">
+      <button type="button" class="primary" data-tps-act="record-plan">${esc(L('Записать в журнал', 'Record to the journal'))}</button>
+      ${na ? '' : `<button type="button" data-tps-act="na">${esc(L('Не применимо…', 'Not applicable…'))}</button>`}
+    </div>
+    <div class="tps-na" hidden><div class="grid"><div class="field span-2"><label for="tps_na"><span${tpsTip('na')}>${esc(L('Почему тест не применим', 'Why the test does not apply'))}</span></label><input type="text" id="tps_na" data-d="naReason" value="${esc(draft.naReason)}"></div></div><div class="actions"><button type="button" class="primary" data-tps-act="na-do">${esc(L('Отметить', 'Mark'))}</button></div></div>
+  </section>`;
+  return `${introHtml()}<div class="sc-layout">${head}${chamber}${gam}${g3CardHtml()}${verdict}${checksHtml(j, c, 6)}</div>`;
+}
+
+function readGammaFiles(files, which) {
+  const list = [...(files ?? [])];
+  if (!list.length) return;
+  Promise.all(list.map((f) => f.arrayBuffer().then((b) => ({ name: f.name, r: readDicomFile(new Uint8Array(b)) }))))
+    .then((all) => {
+      const errs = [];
+      for (const { name, r } of all) {
+        if (r.error) errs.push(`${name}: ${r.error}`);
+        else if (r.type === 'plan' && which === 'g-calc') Object.assign(g3, { plan: r.plan, planFile: name });
+        else if (r.type === 'dose' && which === 'g-calc') Object.assign(g3, { calc: r.dose, calcFile: name });
+        else if (r.type === 'dose' && which === 'g-meas') Object.assign(g3, { meas: r.dose, measFile: name });
+        else errs.push(`${name}: ${L('здесь нужен другой файл', 'another file is needed here')}`);
+      }
+      g3.result = null;
+      render();
+      status(errs.length ? errs.join(' ') : L('Файлы прочитаны.', 'The files have been read.'));
+    })
+    .catch((e) => status(L(`Не удалось прочитать файл: ${e.message}`, `Could not read the file: ${e.message}`)));
+}
+
+function runGamma3d() {
+  if (!g3.calc || !g3.meas || g3.running) return;
+  const iso = g3.plan?.beams?.[0]?.iso;
+  const setup = gammaSetup(g3.meas, g3.calc, {
+    dose: parseNumber(draft.gDose),
+    dta: parseNumber(draft.gDta),
+    local: toBool(draft.gLocal),
+    threshold: parseNumber(draft.gThr),
+    norm: draft.gNorm === 'eval' ? 'eval' : 'ref',
+    frame: draft.gFrame === 'patient' ? 'patient' : 'iso',
+    iso: Array.isArray(iso) ? iso : [],
+    shift: [0, 1, 2].map((a) => parseNumber(draft.gShift?.[a] ?? '') || 0),
+  });
+  if (setup.error) {
+    g3.result = { error: setup.error };
+    return render();
+  }
+  Object.assign(g3, { running: true, done: 0, total: setup.slices, result: null });
+  render();
+  const tick = () => {
+    const t0 = performance.now();
+    while (g3.done < g3.total && performance.now() - t0 < 40) setup.step(g3.done++);
+    const box = $('#tps-g3');
+    if (g3.done < g3.total) {
+      if (box) box.innerHTML = g3ResultHtml();
+      setTimeout(tick, 0);
+      return;
+    }
+    g3.running = false;
+    g3.result = setup.result();
+    if (box) box.innerHTML = g3ResultHtml();
+    status(L(`γ посчитана: ${fmt(g3.result.passPct, 1)} %.`, `γ calculated: ${fmt(g3.result.passPct, 1)}%.`));
+  };
+  setTimeout(tick, 0);
+}
+
+function recordPlan() {
+  const j = getJournal();
+  const c = current(j, { plans: true });
+  if (!c.test) return;
+  const gamma = gammaRows().map((g) => ({ ...g, dose: parseNumber(g.dose), dta: parseNumber(g.dta), threshold: parseNumber(g.threshold), pass: parseNumber(g.pass), local: toBool(g.local) }));
+  const input = { tpsId: draft.tpsId, algId: draft.algId, beamId: draft.beamId, test: draft.test, date: draft.date || today(), staff: draft.staff, notes: draft.notes, conditions: draft.conditions, verdict: draft.verdict, tol: draft.tol, rows: draft.rows, rx: draft.norm, gamma, plan: { name: draft.pName, technique: draft.pTech, device: draft.pDevice } };
+  const dry = recordTpsPlanCheck(structuredClone(j), input);
+  if (dry.error) return status(dry.error);
+  let res = null;
+  updateJournal((jj) => {
+    res = recordTpsPlanCheck(jj, input);
+    return jj;
+  }, 'tps');
+  const st = checkStatus(res.record);
+  status(L(`Проверка ${res.record.test} плана «${res.record.plan.name}» записана (${fmtDate(res.record.date)}): ${STATUS_CHIP[st]()[1]}.`, `Check ${res.record.test} of the plan “${res.record.plan.name}” recorded (${fmtDate(res.record.date)}): ${STATUS_CHIP[st]()[1]}.`) + (res.replaced ? L(' Запись этого плана за этот день заменена.', ' The record of this plan for this day was replaced.') : '') + saved());
 }
 
 // ------------------------------------------------------------ отрисовка
@@ -843,7 +1072,7 @@ function render() {
   const root = $('#tps-root');
   if (!root) return;
   const j = getJournal();
-  const body = !tpsCandidateBeams(j).length && !(j.tpsSystems ?? []).length ? noBeamsHtml() : sheet === 'registry' ? registryHtml(j) : sheet === 'points' ? pointsHtml(j) : sheet === 'curves' ? curvesHtml(j) : systemsHtml(j);
+  const body = !tpsCandidateBeams(j).length && !(j.tpsSystems ?? []).length ? noBeamsHtml() : sheet === 'registry' ? registryHtml(j) : sheet === 'points' ? pointsHtml(j) : sheet === 'curves' ? curvesHtml(j) : sheet === 'plans' ? plansHtml(j) : systemsHtml(j);
   root.innerHTML = `${sheetsNav()}${body}`;
   drawCurves();
   persist();
@@ -885,7 +1114,7 @@ function go(to) {
 
 function record() {
   const j = getJournal();
-  const c = current(j);
+  const c = current(j, { points: true });
   if (!c.test) return;
   const input = { tpsId: draft.tpsId, algId: draft.algId, beamId: draft.beamId, test: draft.test, date: draft.date || today(), staff: draft.staff, notes: draft.notes, conditions: draft.conditions, rows: draft.rows, norm: draft.norm, tol: draft.tol, verdict: draft.verdict };
   // сначала — на копии: при ошибке журнал не трогается
@@ -902,7 +1131,7 @@ function record() {
 
 // точки, допуски и условия формы — свои у каждой ячейки (алгоритм, пучок, тест): при переключении теста введённое не
 // теряется и не переносится в другой тест
-const FORM_KEYS = ['rows', 'norm', 'tol', 'conditions', 'notes', 'verdict'];
+const FORM_KEYS = ['rows', 'norm', 'tol', 'conditions', 'notes', 'verdict', 'pName', 'pTech', 'pDevice', 'gamma'];
 const formKey = () => `${draft.algId}|${draft.beamId}|${draft.test}`;
 function stash() {
   draft.stash = { ...(draft.stash || {}), [formKey()]: Object.fromEntries(FORM_KEYS.map((k) => [k, structuredClone(draft[k])])) };
@@ -915,6 +1144,10 @@ function unstash() {
   draft.conditions = v?.conditions ?? '';
   draft.notes = v?.notes ?? '';
   draft.verdict = v?.verdict ?? '';
+  draft.pName = v?.pName ?? '';
+  draft.pTech = v?.pTech ?? 'vmat';
+  draft.pDevice = v?.pDevice ?? '';
+  draft.gamma = Array.isArray(v?.gamma) ? v.gamma : [];
 }
 
 /** Открыть проверку из журнала в форме. */
@@ -931,6 +1164,24 @@ function openCheck(id) {
     if (sheet === 'curves') render();
     else go('tps/curves');
     status(L(`Открыта проверка ${x.test} по кривой от ${fmtDate(x.date)}.`, `Curve check ${x.test} of ${fmtDate(x.date)} opened.`));
+    window.scrollTo({ top: 0 });
+    return;
+  }
+  // проверка плана IMRT/VMAT — на листе «IMRT/VMAT»: камера, строки γ, план
+  if (x.plan) {
+    draft = {
+      ...draft,
+      tpsId: x.tpsId, algId: x.algId, beamId: x.beamId, test: x.test, date: x.date, staff: x.staff ?? '', notes: x.notes ?? '', conditions: x.conditions ?? '', verdict: x.verdict ?? '',
+      norm: fin(x.norm) ? fmt(x.norm, 3) : '',
+      tol: Object.fromEntries(Object.entries(x.tol ?? {}).map(([k, v]) => [k, String(v)])),
+      rows: x.rows?.length ? x.rows.map((r) => ({ label: r.label ?? '', region: r.region ?? '', calc: fin(r.calc) ? fmt(r.calc, 4) : '', meas: fin(r.meas) ? fmt(r.meas, 4) : '' })) : [emptyRow()],
+      pName: x.plan.name ?? '', pTech: x.plan.technique ?? 'vmat', pDevice: x.plan.device ?? '',
+      gamma: (x.gamma ?? []).map((g) => ({ dose: fmt(g.dose, 1), dta: fmt(g.dta, 1), local: !!g.local, threshold: fin(g.threshold) ? fmt(g.threshold, 0) : '', pass: fmt(g.pass, 1), source: g.source, detail: g.detail })),
+    };
+    persist();
+    if (sheet === 'plans') render();
+    else go('tps/plans');
+    status(L(`Открыта проверка ${x.test} плана «${x.plan.name}» от ${fmtDate(x.date)}.`, `Check ${x.test} of the plan “${x.plan.name}” of ${fmtDate(x.date)} opened.`));
     window.scrollTo({ top: 0 });
     return;
   }
@@ -995,6 +1246,24 @@ export function initTps() {
       updateCalc();
       return;
     }
+    // строки γ и сдвиг своей γ (лист «IMRT/VMAT»)
+    if (t.dataset.g != null && t.tagName !== 'SELECT') {
+      const g = gammaRows()[Number(t.dataset.g)];
+      if (g) {
+        g[t.dataset.f] = t.value;
+        if (g.source === 'calc') g.source = 'report';
+      }
+      persist();
+      updateGammaCells();
+      return;
+    }
+    if (t.dataset.gs != null) {
+      const sh = Array.isArray(draft.gShift) ? draft.gShift.slice() : ['', '', ''];
+      sh[Number(t.dataset.gs)] = t.value;
+      draft.gShift = sh;
+      persist();
+      return;
+    }
     if (t.dataset.d && t.tagName !== 'SELECT') {
       draft[t.dataset.d] = t.value;
       persist();
@@ -1029,6 +1298,17 @@ export function initTps() {
       readRtFiles(t.files);
       return;
     }
+    if (t.dataset.tpsFile === 'g-calc' || t.dataset.tpsFile === 'g-meas') {
+      readGammaFiles(t.files, t.dataset.tpsFile);
+      return;
+    }
+    if (t.dataset.g != null && t.dataset.f === 'local') {
+      const g = gammaRows()[Number(t.dataset.g)];
+      if (g) g.local = t.value === 'true';
+      persist();
+      updateGammaCells();
+      return;
+    }
     if (t.dataset.tpsFile === 'tpsfile') {
       readTpsCurveFile(t.files?.[0]);
       return;
@@ -1048,7 +1328,7 @@ export function initTps() {
     if (t.dataset.sel) {
       stash();
       draft[t.dataset.sel] = t.value;
-      current(getJournal());
+      current(getJournal(), { curves: sheet === 'curves', plans: sheet === 'plans', points: sheet === 'points' });
       unstash();
       persist();
       render();
@@ -1061,8 +1341,8 @@ export function initTps() {
       updateCalc();
       return;
     }
-    if (t.dataset.d === 'verdict') {
-      draft.verdict = t.value;
+    if (t.dataset.d === 'verdict' || (t.dataset.d && t.tagName === 'SELECT')) {
+      draft[t.dataset.d] = t.value;
       persist();
     }
     if (t.dataset.tol && sheet === 'curves') render();
@@ -1085,7 +1365,8 @@ export function initTps() {
       const list = (j.tpsChecks ?? []).filter((x) => x.tpsId === draft.tpsId && x.algId === draft.algId && x.beamId === draft.beamId && x.test === draft.test);
       persist();
       const last = list[list.length - 1];
-      if (last?.curve) return openCheck(last.id);
+      if (last?.curve || last?.plan) return openCheck(last.id);
+      if (testOf(draft.test)?.mode === 'plan') return go('tps/plans');
       go('tps/points');
       if (last) openCheck(last.id);
       return;
@@ -1101,6 +1382,13 @@ export function initTps() {
     }
     const open = e.target.closest('[data-tps-open]');
     if (open) return openCheck(open.dataset.tpsOpen);
+    const gDel = e.target.closest('[data-tps-g-del]');
+    if (gDel) {
+      draft.gamma = gammaRows().filter((_, i) => i !== Number(gDel.dataset.tpsGDel));
+      persist();
+      render();
+      return;
+    }
     const rowDel = e.target.closest('[data-tps-row-del]');
     if (rowDel) {
       draft.rows.splice(Number(rowDel.dataset.tpsRowDel), 1);
@@ -1174,7 +1462,7 @@ export function initTps() {
       document.querySelector(`.tps-rows tr[data-i="${draft.rows.length - 1}"] input`)?.focus();
     } else if (a === 'rows-clear') {
       draft.rows = [emptyRow(), emptyRow(), emptyRow()];
-      draft.norm = '';
+      if (sheet !== 'plans') draft.norm = '';
       persist();
       render();
     } else if (a === 'from-cal') {
@@ -1191,6 +1479,25 @@ export function initTps() {
       render();
       status(L(`Измерение — из калибровки ${fmtDate(cal.date)}. Введите расчёт СП (сГр/МЕ).`, `Measurement from the calibration of ${fmtDate(cal.date)}. Enter the TPS calculation (cGy/MU).`));
     } else if (a === 'record') record();
+    else if (a === 'record-plan') recordPlan();
+    else if (a === 'g-add') {
+      draft.gamma = [...gammaRows(), gammaRows().length ? { dose: '2', dta: '2', local: true, threshold: '10', pass: '', source: 'report' } : { dose: '3', dta: '2', local: false, threshold: '10', pass: '', source: 'report' }];
+      persist();
+      render();
+      document.querySelector(`.tps-gamma tr[data-gi="${draft.gamma.length - 1}"] [data-f="pass"]`)?.focus();
+    } else if (a === 'g3-run') runGamma3d();
+    else if (a === 'g3-add') {
+      const r = g3.result;
+      if (!r || r.error) return;
+      const cr = r.criteria;
+      const row = { dose: fmt(cr.dose, 1), dta: fmt(cr.dta, 1), local: !!cr.local, threshold: fmt(cr.threshold, 0), pass: fmt(r.passPct, 1), source: 'calc', detail: { n: r.n, levels: r.levels.map((l) => ({ pct: l.pct, passPct: Math.round(l.passPct * 10) / 10 })), ratio: Math.round(r.ratio.median * 1000) / 1000, shift: cr.shift, norm: cr.norm, frame: cr.frame } };
+      // прежняя своя γ с тем же критерием заменяется; строки из отчёта остаются рядом для сравнения
+      const same = (g) => g.source === 'calc' && parseNumber(g.dose) === cr.dose && parseNumber(g.dta) === cr.dta && toBool(g.local) === !!cr.local && parseNumber(g.threshold) === cr.threshold;
+      draft.gamma = [...gammaRows().filter((g) => !same(g)), row];
+      persist();
+      render();
+      status(L('Итог своей γ добавлен в таблицу γ.', 'The own γ result has been added to the γ table.'));
+    }
     else if (a === 'na') {
       const box = $('.tps-na');
       if (box) {
@@ -1214,7 +1521,7 @@ export function initTps() {
   render();
 }
 
-/** Открыть лист раздела: '' | 'registry' | 'points'. */
+/** Открыть лист раздела: '' | 'registry' | 'points' | 'curves' | 'plans'. */
 export function renderTps(sub) {
   sheet = SHEETS.includes(sub) ? sub : 'systems';
   render();

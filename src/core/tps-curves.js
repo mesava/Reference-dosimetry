@@ -36,7 +36,7 @@ const fin = Number.isFinite;
 const round = (v, d = 4) => (fin(v) ? Math.round(v * 10 ** d) / 10 ** d : null);
 
 /** Тесты MPPG 5.b, которые проверяются кривыми. */
-export const CURVE_TESTS = ['5.3', '5.4', '5.5', '5.6', '5.7', '5.8', '5.9', '8.2', '8.3'];
+export const CURVE_TESTS = ['5.3', '5.4', '5.5', '5.6', '5.7', '5.8', '5.9', '7.1', '8.2', '8.3'];
 export const isCurveTest = (id) => CURVE_TESTS.includes(id);
 /** Радиус поиска DTA, мм. */
 export const DTA_SEARCH_MM = 10;

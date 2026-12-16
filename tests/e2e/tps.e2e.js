@@ -1,7 +1,8 @@
 // Раздел «Система планирования» (0.92.0): пункт главного меню, карточка системы (алгоритмы, пучки), реестр тестов AAPM
 // MPPG 5.b, тест 5.1 с дозой на МЕ из калибровки журнала, тест 5.4 с областями (высокая доза, полутень, хвост), запись в
 // журнал, «не применимо», решение физика с основанием, английский интерфейс, меню на телефоне. С 0.93.0 — лист «Кривые
-// из RT Dose»: синтетические RT Plan и RT Dose, PDD из файла, области MPPG 5.b, запись, доза на МЕ в тест 5.1.
+// из RT Dose»: синтетические RT Plan и RT Dose, PDD из файла, области MPPG 5.b, запись, доза на МЕ в тест 5.1. С 0.94.0 —
+// лист «IMRT/VMAT»: камера от предписанной дозы, строки γ из отчёта, своя 3D-γ по файлам, запись плана, реестр.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, launch, openPage } from './helpers.js';
@@ -48,7 +49,7 @@ test('система планирования: карточка, реестр, 5
   await page.click('.modules a[data-module="tps"]');
   await page.waitForSelector('#tps-root .kv-pages');
   assert.match(await page.title(), /Система планирования — проверка модели/);
-  assert.deepEqual(norm(await page.locator('#tps-root .kv-pages a').allInnerTexts()), ['Системы', 'Реестр тестов', 'Сравнение в точках', 'Кривые из RT Dose']);
+  assert.deepEqual(norm(await page.locator('#tps-root .kv-pages a').allInnerTexts()), ['Системы', 'Реестр тестов', 'Сравнение в точках', 'Кривые из RT Dose', 'IMRT/VMAT']);
 
   // система Monaco: XVMC по умолчанию, добавить Collapsed Cone, отметить пучки (⁶⁰Co в списке нет)
   await page.click('button[data-tps-act="add"][data-product="monaco"]');
@@ -172,7 +173,7 @@ test('кривые из RT Dose: RT Plan + RT Dose, PDD из файла, зап�
   assert.match(await page.locator('#tps-root').innerText(), /Загрузите RT Plan и RT Dose/);
   // только тесты, проверяемые кривыми
   const tests = await page.locator('#tps_test option').evaluateAll((o) => o.map((x) => x.value));
-  assert.deepEqual(tests, ['5.3', '5.4', '5.5', '5.6', '5.7', '5.8', '5.9']);
+  assert.deepEqual(tests, ['5.3', '5.4', '5.5', '5.6', '5.7', '5.8', '5.9', '7.1']);
   await page.selectOption('#tps_test', '5.4');
   await page.setInputFiles('#tps_rt', [
     { name: 'QA.dcm', mimeType: 'application/dicom', buffer: Buffer.from(rtPlan()) },
@@ -221,5 +222,51 @@ test('кривые из RT Dose: RT Plan + RT Dose, PDD из файла, зап�
   await page.click('#tps-root .kv-pages a[data-goto="tps"]');
   await page.waitForSelector('table.tps-curves');
   assert.equal(await page.locator('table.tps-curves tbody tr').count(), 3);
+  assert.deepEqual(errors, []);
+});
+
+test('IMRT/VMAT: камера от предписанной дозы, γ из отчёта и своя 3D-γ, запись плана, реестр «1/2»', async () => {
+  const { page, errors } = await openPage(browser);
+  const j0 = { ...JOURNAL, tpsSystems: [{ id: 't1', product: 'monaco', version: '6.1.4', algorithms: [{ id: 'a1', algo: 'xvmc', grid: '3' }], beams: ['b6'] }] };
+  await seed(page, j0);
+  await page.goto(`${server.url}/index.html#tps/plans`);
+  await page.waitForSelector('#tps_pname');
+  assert.deepEqual(await page.locator('#tps_test option').evaluateAll((o) => o.map((x) => x.value)), ['7.3', '7.4', '7.5']);
+  await page.fill('#tps_pname', 'TG-119 голова-шея');
+  await page.fill('#tps_rx', '2');
+  await page.locator('.tps-rows input[data-row="0"][data-f="calc"]').fill('2,02');
+  await page.locator('.tps-rows input[data-row="0"][data-f="meas"]').fill('1,99');
+  await page.waitForFunction(() => /\+1,50 %/.test(document.querySelector('.tps-rows [data-out="dev"]')?.textContent ?? ''));
+  // строка γ из отчёта: 3 %/2 мм, 94 % — вне допуска
+  await page.click('button[data-tps-act="g-add"]');
+  await page.fill('.tps-gamma input[data-f="pass"]', '94');
+  await page.waitForFunction(() => /вне допуска/.test(document.getElementById('tps-sum').textContent));
+  // своя 3D-γ: один и тот же RT Dose как расчёт и как измерение (в системе пациента) — 100 %
+  await page.setInputFiles('#tps_gcalc', [{ name: 'QA.dcm', mimeType: 'application/dicom', buffer: Buffer.from(rtPlan()) }, { name: 'QA_Dose.dcm', mimeType: 'application/dicom', buffer: Buffer.from(rtDose()) }]);
+  await page.waitForFunction(() => /QA_Dose\.dcm/.test(document.querySelector('#tps-root').textContent));
+  await page.setInputFiles('#tps_gmeas', { name: 'meas.dcm', mimeType: 'application/dicom', buffer: Buffer.from(rtDose()) });
+  await page.waitForFunction(() => /meas\.dcm/.test(document.querySelector('#tps-root').textContent));
+  await page.selectOption('#tps_gframe', 'patient');
+  await page.click('button[data-tps-act="g3-run"]');
+  await page.waitForFunction(() => /γ посчитана/.test(document.getElementById('tps-status').textContent), null, { timeout: 30000 });
+  assert.match(await page.locator('#tps-g3').innerText(), /100,0 %/);
+  await page.click('button[data-tps-act="g3-add"]');
+  await page.waitForSelector('.tps-gamma tr[data-gi="1"]');
+  // запись: одна решающая строка 94 % — план вне допуска
+  await page.click('button[data-tps-act="record-plan"]');
+  await page.waitForFunction(() => /плана «TG-119 голова-шея» записана/.test(document.getElementById('tps-status').textContent));
+  const j = await journalOf(page);
+  const rec = j.tpsChecks.find((c) => c.test === '7.3');
+  assert.equal(rec.plan.name, 'TG-119 голова-шея');
+  assert.equal(rec.norm, 2);
+  assert.equal(rec.summary.status, 'out');
+  assert.deepEqual(rec.gamma.map((g) => [g.pass, g.source]), [[94, 'report'], [100, 'calc']]);
+  await page.click('#tps-root .kv-pages a[data-goto="tps/registry"]');
+  await page.waitForSelector('[data-tps-cell="7.3"]');
+  assert.match(await page.locator('[data-tps-cell="7.3"]').innerText(), /1\/2/);
+  // ячейка открывает запись плана на листе IMRT/VMAT
+  await page.click('[data-tps-cell="7.3"]');
+  await page.waitForSelector('#tps_pname');
+  assert.equal(await page.locator('#tps_pname').inputValue(), 'TG-119 голова-шея');
   assert.deepEqual(errors, []);
 });

@@ -235,6 +235,13 @@ export const cellChecks = (j, tpsId, algId, beamId, test) => (j.tpsChecks ?? [])
  * Ячейка: { status: 'pass' | 'out' | 'none' | 'na', last — последняя проверка, n — всего проверок, reason — почему не
  * применим }. counts — сколько ячеек в каждом статусе.
  */
+/** Последняя запись каждого плана (по plan.key; прежние записи без плана — одним «планом»). */
+function lastByPlan(list) {
+  const m = new Map();
+  for (const c of list) m.set(c.plan?.key ?? '', c);
+  return [...m.values()];
+}
+
 export function registry(j, tpsId, algId) {
   const tps = tpsOf(j, tpsId);
   const alg = algOf(tps, algId);
@@ -250,9 +257,11 @@ export function registry(j, tpsId, algId) {
         const na = tps.na[cellKey(alg.id, b.beam.id, t.id)];
         const list = cellChecks(j, tps.id, alg.id, b.beam.id, t.id);
         const last = list[list.length - 1] ?? null;
-        const status = na ? 'na' : dayStatus(list.filter((c) => c.date === last?.date));
+        // планы IMRT/VMAT (7.3–7.5): последняя запись каждого плана, итог — по худшему; MPPG 5.b просит не меньше двух
+        const byPlan = t.mode === 'plan' ? lastByPlan(list) : null;
+        const status = na ? 'na' : byPlan ? dayStatus(byPlan) : dayStatus(list.filter((c) => c.date === last?.date));
         counts[status]++;
-        return { beamId: b.beam.id, status, last, n: list.length, reason: na ?? '' };
+        return { beamId: b.beam.id, status, last, n: list.length, reason: na ?? '', ...(byPlan ? { plans: byPlan.length, plansNeed: t.plans ?? 1 } : {}) };
       }),
     }));
     kinds.push({ kind, beams, tests });
@@ -286,7 +295,13 @@ export function recordTpsCheck(j, input, { today = localToday() } = {}) {
   // кривая из RT Dose (core/tps-curves.js, recordTpsCurveCheck): итог посчитан по всей кривой, в журнал — итог по
   // областям и опорные точки, без самих кривых
   const curve = input._curve ?? null;
-  if (curve) {
+  // план IMRT/VMAT (core/tps-plan.js, recordTpsPlanCheck, с 0.94.0): камера в точках и строки γ
+  const plan = input._plan ?? null;
+  if (plan) {
+    res = plan.res;
+    if (!res?.n) return { error: L('Введите хотя бы одну точку камеры или строку γ-анализа.', 'Enter at least one chamber point or one γ analysis row.') };
+    if (res.status === 'notol' && !verdict) return { error: L('Решающего числа нет (камеры нет, а γ — не 3 %/2 мм с порогом 10 %): примите решение (принято / не принято) и опишите основание.', 'There is no deciding figure (no chamber, and γ is not 3%/2 mm with a 10% threshold): decide (accepted / not accepted) and describe the reason.') };
+  } else if (curve) {
     res = curve.res;
     if (!res?.n) return { error: L('В кривой нет ни одной оценённой точки.', 'The curve has no evaluated points.') };
     if (res.status === 'notol' && !verdict) return { error: L('Источник не даёт числа допуска для этого теста: задайте свой допуск или примите решение (принято / не принято).', 'The source gives no tolerance figure for this test: set your own tolerance or decide (accepted / not accepted).') };
@@ -294,14 +309,16 @@ export function recordTpsCheck(j, input, { today = localToday() } = {}) {
     res = compareTps(t.id, input.rows, { norm: input.norm, tol: input.tol });
     if (!res.n) return { error: L('Введите хотя бы одну точку: расчёт СП и измерение.', 'Enter at least one point: TPS calculation and measurement.') };
     if (res.status === 'notol' && !verdict) return { error: L('Источник не даёт числа допуска для этого теста: задайте свой допуск или примите решение (принято / не принято).', 'The source gives no tolerance figure for this test: set your own tolerance or decide (accepted / not accepted).') };
-  } else if (!verdict) return { error: L('Отметьте итог: принято или не принято.', 'Mark the result: accepted or not accepted.') };
-  if (verdict && !String(input.notes ?? '').trim() && ((t.mode === 'judge' && !curve) || (res && res.status !== (verdict === 'accept' ? 'pass' : 'out')))) {
+  } else if (t.mode === 'plan') return { error: L('Проверка плана записывается с листа «IMRT/VMAT»: камера в точках и γ-анализ.', 'A plan check is recorded on the IMRT/VMAT sheet: chamber points and γ analysis.') };
+  else if (!verdict) return { error: L('Отметьте итог: принято или не принято.', 'Mark the result: accepted or not accepted.') };
+  if (verdict && !String(input.notes ?? '').trim() && ((t.mode === 'judge' && !curve && !plan) || (res && res.status !== (verdict === 'accept' ? 'pass' : 'out')))) {
     return { error: L('Решение физика расходится с допуском или тест оценивается без чисел: опишите основание в примечании.', 'The physicist’s decision differs from the tolerance, or the test is judged without figures: describe the reason in the notes.') };
   }
   const list = j.tpsChecks ?? [];
   // кривые: своя запись на каждую линию, поле и РИП (у теста их обычно несколько: PDD и профили на разных глубинах)
-  const ck = curve?.meta?.key ?? '';
-  const old = list.find((c) => c.tpsId === tps.id && c.algId === alg.id && c.beamId === input.beamId && c.test === t.id && c.date === input.date && (c.curve?.key ?? '') === ck);
+  // планы IMRT/VMAT — своя запись на каждый план (по названию)
+  const ck = curve?.meta?.key ?? plan?.meta?.key ?? '';
+  const old = list.find((c) => c.tpsId === tps.id && c.algId === alg.id && c.beamId === input.beamId && c.test === t.id && c.date === input.date && (c.curve?.key ?? c.plan?.key ?? '') === ck);
   const record = {
     id: old?.id ?? uid('tc'),
     tpsId: tps.id,
@@ -321,6 +338,7 @@ export function recordTpsCheck(j, input, { today = localToday() } = {}) {
       ? { status: res.status, n: res.n, regions: res.regions.map((g) => ({ region: g.region, n: g.n, mean: round(g.mean), sd: round(g.sd), delta: round(g.delta), maxAbs: fin(g.maxAbs) ? round(g.maxAbs) : null, nOut: g.nOut, tol: fin(g.tol) ? g.tol : null, ...(fin(g.passPct) ? { passPct: round(g.passPct, 2) } : {}) })) }
       : { status: 'judge', n: 0, regions: [] },
     ...(curve ? { curve: curve.meta } : {}),
+    ...(plan ? { plan: plan.meta, gamma: plan.gamma } : {}),
     saved: new Date().toISOString(),
   };
   j.tpsChecks = [...list.filter((c) => c.id !== record.id), record].sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.saved ?? '').localeCompare(String(b.saved ?? '')));

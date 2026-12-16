@@ -25,7 +25,14 @@ test('допуски тестов — как в MPPG 5.b: 5.1 и 8.1 0,5 %, 5.3 
   assert.deepEqual(testOf('8.4').regions, { local: 7 });
   assert.equal(testsFor('photon').length, 16);
   assert.equal(testsFor('electron').length, 4);
-  assert.ok(TESTS.filter((t) => t.id.startsWith('7.')).every((t) => t.mode === 'judge'));
+  // IMRT/VMAT (0.94.0): 7.1 — кривая без числа допуска, 7.2 — 2 % (разд. 7.2, рек. 3), 7.3–7.4 — камера 2 %/3 % от
+  // предписанной и γ, 7.5 — сквозная 5 % (табл. 9)
+  assert.deepEqual(TESTS.filter((t) => t.id.startsWith('7.')).map((t) => t.mode), ['points', 'points', 'plan', 'plan', 'plan']);
+  assert.equal(regionTol('7.1', 'high1'), NaN);
+  assert.equal(regionTol('7.2', 'local'), 2);
+  assert.equal(regionTol('7.3', 'rxLow'), 2);
+  assert.equal(regionTol('7.4', 'rxHigh'), 3);
+  assert.equal(regionTol('7.5', 'rxLow'), 5);
 });
 
 test('отклонение: локальное (TRS-430, ур. 6), от дозы нормировки, DTA и абсолютное', () => {
@@ -140,8 +147,8 @@ test('система: алгоритмы, пучки, реестр, неприм
   assert.ok(recordTpsCheck(j, { ...base, algId: cc.id, beamId: 'e6', test: '8.1' }).error, 'CC не считает электроны');
   assert.ok(recordTpsCheck(j, { ...base, date: '2099-01-01' }, { today: '2026-12-14' }).error, 'дата в будущем');
   assert.ok(recordTpsCheck(j, { ...base, rows: [] }).error);
-  assert.ok(recordTpsCheck(j, { ...base, test: '7.3', rows: [] }).error, '7.x — нужен итог физика');
-  assert.ok(recordTpsCheck(j, { ...base, test: '7.3', verdict: 'accept' }).error, 'итог без чисел — с описанием');
+  assert.ok(recordTpsCheck(j, { ...base, test: '7.3', rows: [] }).error, '7.3 — только через проверку плана');
+  assert.ok(recordTpsCheck(j, { ...base, test: '7.3', verdict: 'accept', notes: 'x' }).error, '7.3 — только через проверку плана');
   assert.ok(recordTpsCheck(j, { ...base, test: '5.2' }).error, '5.2 без допуска и без решения');
   // запись
   const r1 = recordTpsCheck(j, { ...base, staff: 'Иванов' }, { today: '2026-12-14' });
