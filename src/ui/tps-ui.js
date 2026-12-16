@@ -13,6 +13,8 @@ import {
 import { CURVE_TESTS, isCurveTest, tpsFileCurves, saveTpsCurve, removeTpsCurve, tpsCurvesOf, unpackGy, readDicomFile, doseInfo, planBeams, pairCheck, tpsCurve, dosePerMu, depthOfMax, compareTpsCurve, recordTpsCurveCheck, SKIP_REASONS, TAIL_MM, algorithmNameWarning, systemWarnings, calcConflict, curveBaseNotes } from '../core/tps-curves.js';
 import { parseMeasurement } from '../core/bd-import.js';
 import { curveSets, compareSets, recordTpsRoutine, curveKeyOf } from '../core/tps-routine.js';
+import { reportFormHtml, reportBodyHtml, tpsReport } from './tps-report-ui.js';
+import { setTpsReport } from '../core/tps-report.js';
 import { TECDOC_CASES, TECDOC_PHANTOM, SUM, CONTOUR_DIMS, CONTOUR_TOL, tecdocCase, defaultRows, compareTecdoc, compareMu, compareContour, recordTecdocCheck, tecdocSummary } from '../core/tps-tecdoc.js';
 import { TECHNIQUES, gammaRow, comparePlan, recordTpsPlanCheck, plansDone, gammaSetup, ratioNote } from '../core/tps-plan.js';
 import { pddCurves, curveLabel, depthBasesOf, pddKeyText, parsePddKey, unpackCurve } from '../core/depth-dose.js';
@@ -20,14 +22,14 @@ import { profileCurves, profileBasesOf, parseProfileKey, profileAxisText } from 
 import { scatterChart, legendSwatch } from './chart.js';
 import { isRetired } from '../core/journal.js';
 import { parseNumber } from '../core/units.js';
-import { $, esc, fmt, fmtSigned, today, armButton } from './common.js';
+import { $, esc, fmt, fmtSigned, today, armButton, printToPdf } from './common.js';
 import { makeCombo } from './widgets.js';
 import { getJournal, updateJournal, onJournal } from './journal-store.js';
 import { fmtDate } from './journal-common.js';
 import { tpsTip } from './tps-tips.js';
 
 const KEY = 'reference-dosimetry.tps';
-const SHEETS = ['systems', 'registry', 'points', 'curves', 'plans', 'routine', 'tecdoc'];
+const SHEETS = ['systems', 'registry', 'points', 'curves', 'plans', 'routine', 'tecdoc', 'report'];
 const emptyRow = () => ({ label: '', region: '', calc: '', meas: '' });
 const DRAFT = { tpsId: '', algId: '', beamId: '', test: '5.1', date: '', staff: '', notes: '', conditions: '', norm: '', tol: {}, rows: [emptyRow(), emptyRow(), emptyRow()], verdict: '', naReason: '', stash: {}, cMeas: '', cNormMode: '', cNormAt: '', cHigh: 'high1', cMuDepth: '', cCalcSrc: 'rt', cCalc: '', cSaveDepth: '', pName: '', pTech: 'vmat', pDevice: '', gamma: [], gDose: '3', gDta: '2', gLocal: '', gThr: '10', gNorm: 'ref', gFrame: 'iso', gShift: ['', '', ''], rRef: '', rSrc: 'rt', rCur: '', rChecksum: '', tPhantom: 'CIRS 002LFC', tForms: {} };
 let draft = structuredClone(DRAFT);
@@ -105,6 +107,7 @@ function sheetsNav() {
     ['plans', 'tps/plans', 'IMRT/VMAT'],
     ['routine', 'tps/routine', L('Плановый контроль', 'Routine QA')],
     ['tecdoc', 'tps/tecdoc', 'TECDOC-1583'],
+    ['report', 'tps/report', L('Отчёт', 'Report')],
   ];
   return `<nav class="kv-pages" aria-label="${esc(L('Листы раздела', 'Section sheets'))}">${items.map(([k, to, t]) => `<a href="#${to}" data-goto="${to}" data-state="none"${k === sheet ? ' aria-current="page"' : ''}>${esc(t)}</a>`).join('')}</nav>`;
 }
@@ -1451,12 +1454,28 @@ function openTecdoc(x) {
   window.scrollTo({ top: 0 });
 }
 
+// ------------------------------------------------------------ лист «Отчёт» (с 0.97.0)
+function reportHtml(j) {
+  const c = current(j);
+  if (!c.tps) return `<div class="sc-layout">${needSystemHtml(j, c)}</div>`;
+  const rep = tpsReport(j, c.tps.id);
+  return `<div class="sc-layout">${reportFormHtml(j, c.systems, rep)}${reportBodyHtml(j, rep)}</div>`;
+}
+
+function saveReport(patch) {
+  updateJournal((jj) => {
+    setTpsReport(jj, draft.tpsId, patch);
+    return jj;
+  }, 'tps');
+  status(L('Отчёт обновлён.', 'The report has been updated.') + saved());
+}
+
 // ------------------------------------------------------------ отрисовка
 function render() {
   const root = $('#tps-root');
   if (!root) return;
   const j = getJournal();
-  const body = !tpsCandidateBeams(j).length && !(j.tpsSystems ?? []).length ? noBeamsHtml() : sheet === 'registry' ? registryHtml(j) : sheet === 'points' ? pointsHtml(j) : sheet === 'curves' ? curvesHtml(j) : sheet === 'plans' ? plansHtml(j) : sheet === 'routine' ? routineHtml(j) : sheet === 'tecdoc' ? tecdocHtml(j) : systemsHtml(j);
+  const body = !tpsCandidateBeams(j).length && !(j.tpsSystems ?? []).length ? noBeamsHtml() : sheet === 'registry' ? registryHtml(j) : sheet === 'points' ? pointsHtml(j) : sheet === 'curves' ? curvesHtml(j) : sheet === 'plans' ? plansHtml(j) : sheet === 'routine' ? routineHtml(j) : sheet === 'tecdoc' ? tecdocHtml(j) : sheet === 'report' ? reportHtml(j) : systemsHtml(j);
   root.innerHTML = `${sheetsNav()}${body}`;
   drawCurves();
   persist();
@@ -1708,6 +1727,15 @@ export function initTps() {
       }, 'tps');
       return;
     }
+    // отчёт (лист «Отчёт»): пункты прил. A, ограничения, независимая проверка, решение — у системы в журнале
+    if (t.dataset.repItem) {
+      saveReport({ items: { [t.dataset.repItem]: { [t.dataset.f]: t.type === 'checkbox' ? t.checked : t.value } } });
+      return;
+    }
+    if (t.dataset.rep) {
+      saveReport({ [t.dataset.rep]: t.value });
+      return;
+    }
     if (t.dataset.tpsFile === 'rt') {
       readRtFiles(t.files);
       return;
@@ -1906,6 +1934,7 @@ export function initTps() {
     else if (a === 'record-routine') recordRoutine();
     else if (a === 'r-save') saveRoutineAsRef();
     else if (a === 'record-tecdoc') recordTecdoc();
+    else if (a === 'rep-pdf') printToPdf([L('Отчёт СП', 'TPS report'), tpsText(tpsOf(getJournal(), draft.tpsId) ?? {}), today()].join('_'), status);
     else if (a === 't-row-add' || a === 't-row-del' || a === 't-reset') {
       const caseId = caseOfTest(draft.test);
       const f = tForm(caseId);

@@ -49,7 +49,7 @@ test('система планирования: карточка, реестр, 5
   await page.click('.modules a[data-module="tps"]');
   await page.waitForSelector('#tps-root .kv-pages');
   assert.match(await page.title(), /Система планирования — проверка модели/);
-  assert.deepEqual(norm(await page.locator('#tps-root .kv-pages a').allInnerTexts()), ['Системы', 'Реестр тестов', 'Сравнение в точках', 'Кривые из RT Dose', 'IMRT/VMAT', 'Плановый контроль', 'TECDOC-1583']);
+  assert.deepEqual(norm(await page.locator('#tps-root .kv-pages a').allInnerTexts()), ['Системы', 'Реестр тестов', 'Сравнение в точках', 'Кривые из RT Dose', 'IMRT/VMAT', 'Плановый контроль', 'TECDOC-1583', 'Отчёт']);
 
   // система Monaco: XVMC по умолчанию, добавить Collapsed Cone, отметить пучки (⁶⁰Co в списке нет)
   await page.click('button[data-tps-act="add"][data-product="monaco"]');
@@ -363,5 +363,34 @@ test('TECDOC-1583: случай 1 по формуле A.1, свой фантом
   await page.click('#tps-root .kv-pages a[data-goto="tps/registry"]');
   await page.waitForSelector('.tps-counts');
   assert.ok(!(await page.locator('table.tps-reg').innerText()).includes('TECDOC'));
+  assert.deepEqual(errors, []);
+});
+
+test('отчёт о вводе в работу: пункты прил. A у системы, реестр по алгоритмам, решение, форма не печатается', async () => {
+  const { page, errors } = await openPage(browser);
+  const j0 = { ...JOURNAL, institution: 'Отделение лучевой терапии', tpsSystems: [{ id: 't1', product: 'monaco', version: '6.1.4', algorithms: [{ id: 'a1', algo: 'xvmc', grid: '3' }, { id: 'a2', algo: 'pb', grid: '3' }], beams: ['b6'] }] };
+  await seed(page, j0);
+  await page.goto(`${server.url}/index.html#tps/report`);
+  await page.waitForSelector('.tps-report');
+  await page.check('[data-rep-item="3.A"][data-f="done"]');
+  await page.waitForFunction(() => /Отчёт обновлён/.test(document.getElementById('tps-status').textContent));
+  await page.fill('#tps_rlim', 'Pencil Beam — не в лёгком');
+  await page.locator('#tps_rlim').blur();
+  await page.selectOption('#tps_rdec', 'limited');
+  await page.waitForFunction(() => /с ограничениями/.test(document.querySelector('.tps-report').textContent));
+  const text = await page.locator('.tps-report').innerText();
+  assert.match(text, /Отделение лучевой терапии/);
+  assert.match(text, /Монте-Карло XVMC: фотоны — тесты AAPM MPPG 5\.b/);
+  assert.match(text, /Pencil Beam: фотоны — тесты AAPM MPPG 5\.b/);
+  assert.match(text, /Пункты подготовки 1–4: выполнено 1 из 8/);
+  assert.match(text, /Pencil Beam — не в лёгком/);
+  const j = await journalOf(page);
+  assert.equal(j.tpsSystems[0].report.items['3.A'].done, true);
+  assert.equal(j.tpsSystems[0].report.decision, 'limited');
+  // при печати форма скрыта, отчёт виден
+  await page.emulateMedia({ media: 'print' });
+  assert.equal(await page.locator('.tps-report').isVisible(), true);
+  assert.equal(await page.locator('#tps_rlim').isVisible(), false);
+  await page.emulateMedia({ media: 'screen' });
   assert.deepEqual(errors, []);
 });
