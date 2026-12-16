@@ -299,7 +299,13 @@ export function recordTpsCheck(j, input, { today = localToday() } = {}) {
   const plan = input._plan ?? null;
   // плановый контроль (core/tps-routine.js, recordTpsRoutine, с 0.95.0): пересчёт опорных кривых
   const routine = input._routine ?? null;
-  if (routine) {
+  // клинические случаи TECDOC-1583 (core/tps-tecdoc.js, recordTecdocCheck, с 0.96.0): формула A.1 и критерии прил. A
+  const tecdoc = input._tecdoc ?? null;
+  if (tecdoc) {
+    res = tecdoc.res;
+    if (!res?.n) return { error: L('Введите хотя бы одну точку.', 'Enter at least one point.') };
+    if (res.status === 'notol' && !verdict) return { error: L('Ни у одной точки нет критерия: задайте критерий или примите решение (принято / не принято).', 'No point has a criterion: set one or decide (accepted / not accepted).') };
+  } else if (routine) {
     res = routine.res;
     if (!res?.n) return { error: L('Нет ни одной сравнённой кривой.', 'No curve has been compared.') };
   } else if (plan) {
@@ -315,16 +321,18 @@ export function recordTpsCheck(j, input, { today = localToday() } = {}) {
     if (!res.n) return { error: L('Введите хотя бы одну точку: расчёт СП и измерение.', 'Enter at least one point: TPS calculation and measurement.') };
     if (res.status === 'notol' && !verdict) return { error: L('Источник не даёт числа допуска для этого теста: задайте свой допуск или примите решение (принято / не принято).', 'The source gives no tolerance figure for this test: set your own tolerance or decide (accepted / not accepted).') };
   } else if (t.mode === 'plan') return { error: L('Проверка плана записывается с листа «IMRT/VMAT»: камера в точках и γ-анализ.', 'A plan check is recorded on the IMRT/VMAT sheet: chamber points and γ analysis.') };
+  else if (t.mode === 'tecdoc') return { error: L('Случай TECDOC-1583 записывается с листа «TECDOC-1583».', 'A TECDOC-1583 case is recorded on the TECDOC-1583 sheet.') };
   else if (t.mode === 'routine') return { error: L('Плановый контроль записывается с листа «Плановый контроль»: пересчёт опорных кривых.', 'Routine QA is recorded on the Routine QA sheet: recalculation of the reference curves.') };
   else if (!verdict) return { error: L('Отметьте итог: принято или не принято.', 'Mark the result: accepted or not accepted.') };
-  if (verdict && !String(input.notes ?? '').trim() && ((t.mode === 'judge' && !curve && !plan && !routine) || (res && res.status !== (verdict === 'accept' ? 'pass' : 'out')))) {
+  if (verdict && !String(input.notes ?? '').trim() && ((t.mode === 'judge' && !curve && !plan && !routine && !tecdoc) || (res && res.status !== (verdict === 'accept' ? 'pass' : 'out')))) {
     return { error: L('Решение физика расходится с допуском или тест оценивается без чисел: опишите основание в примечании.', 'The physicist’s decision differs from the tolerance, or the test is judged without figures: describe the reason in the notes.') };
   }
   const list = j.tpsChecks ?? [];
   // кривые: своя запись на каждую линию, поле и РИП (у теста их обычно несколько: PDD и профили на разных глубинах)
   // планы IMRT/VMAT — своя запись на каждый план (по названию)
-  const ck = curve?.meta?.key ?? plan?.meta?.key ?? '';
-  const old = list.find((c) => c.tpsId === tps.id && c.algId === alg.id && c.beamId === input.beamId && c.test === t.id && c.date === input.date && (c.curve?.key ?? c.plan?.key ?? '') === ck);
+  // случаи TECDOC-1583 — своя запись на каждый фантом
+  const ck = curve?.meta?.key ?? plan?.meta?.key ?? tecdoc?.meta?.key ?? '';
+  const old = list.find((c) => c.tpsId === tps.id && c.algId === alg.id && c.beamId === input.beamId && c.test === t.id && c.date === input.date && (c.curve?.key ?? c.plan?.key ?? c.tecdoc?.key ?? '') === ck);
   const record = {
     id: old?.id ?? uid('tc'),
     tpsId: tps.id,
@@ -337,15 +345,16 @@ export function recordTpsCheck(j, input, { today = localToday() } = {}) {
     notes: String(input.notes ?? ''),
     conditions: String(input.conditions ?? ''),
     verdict,
-    norm: curve ? null : res ? round(num(input.norm)) : null,
+    norm: curve || tecdoc ? null : res ? round(num(input.norm)) : null,
     tol: Object.fromEntries(Object.entries(input.tol ?? {}).map(([k, v]) => [k, num(v)]).filter(([k, v]) => t.regions?.[k] !== undefined && fin(v) && v > 0)),
-    rows: curve ? curve.rows : routine ? [] : res ? res.rows.filter((r) => fin(r.calc) && fin(r.meas)).map((r) => ({ label: r.label, region: r.region, calc: round(r.calc, 6), meas: round(r.meas, 6), dev: round(r.dev), tol: fin(r.tol) ? r.tol : null })) : [],
+    rows: curve ? curve.rows : tecdoc ? tecdoc.rows : routine ? [] : res ? res.rows.filter((r) => fin(r.calc) && fin(r.meas)).map((r) => ({ label: r.label, region: r.region, calc: round(r.calc, 6), meas: round(r.meas, 6), dev: round(r.dev), tol: fin(r.tol) ? r.tol : null })) : [],
     summary: res
       ? { status: res.status, n: res.n, regions: res.regions.map((g) => ({ region: g.region, n: g.n, mean: round(g.mean), sd: round(g.sd), delta: round(g.delta), maxAbs: fin(g.maxAbs) ? round(g.maxAbs) : null, nOut: g.nOut, tol: fin(g.tol) ? g.tol : null, ...(fin(g.passPct) ? { passPct: round(g.passPct, 2) } : {}) })) }
       : { status: 'judge', n: 0, regions: [] },
     ...(curve ? { curve: curve.meta } : {}),
     ...(plan ? { plan: plan.meta, gamma: plan.gamma } : {}),
     ...(routine ? { routine: routine.meta } : {}),
+    ...(tecdoc ? { tecdoc: tecdoc.meta } : {}),
     saved: new Date().toISOString(),
   };
   j.tpsChecks = [...list.filter((c) => c.id !== record.id), record].sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.saved ?? '').localeCompare(String(b.saved ?? '')));

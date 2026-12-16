@@ -13,6 +13,7 @@ import {
 import { CURVE_TESTS, isCurveTest, tpsFileCurves, saveTpsCurve, removeTpsCurve, tpsCurvesOf, unpackGy, readDicomFile, doseInfo, planBeams, pairCheck, tpsCurve, dosePerMu, depthOfMax, compareTpsCurve, recordTpsCurveCheck, SKIP_REASONS, TAIL_MM, algorithmNameWarning, systemWarnings, calcConflict, curveBaseNotes } from '../core/tps-curves.js';
 import { parseMeasurement } from '../core/bd-import.js';
 import { curveSets, compareSets, recordTpsRoutine, curveKeyOf } from '../core/tps-routine.js';
+import { TECDOC_CASES, TECDOC_PHANTOM, SUM, CONTOUR_DIMS, CONTOUR_TOL, tecdocCase, defaultRows, compareTecdoc, compareMu, compareContour, recordTecdocCheck, tecdocSummary } from '../core/tps-tecdoc.js';
 import { TECHNIQUES, gammaRow, comparePlan, recordTpsPlanCheck, plansDone, gammaSetup, ratioNote } from '../core/tps-plan.js';
 import { pddCurves, curveLabel, depthBasesOf, pddKeyText, parsePddKey, unpackCurve } from '../core/depth-dose.js';
 import { profileCurves, profileBasesOf, parseProfileKey, profileAxisText } from '../core/scan-profile.js';
@@ -26,9 +27,9 @@ import { fmtDate } from './journal-common.js';
 import { tpsTip } from './tps-tips.js';
 
 const KEY = 'reference-dosimetry.tps';
-const SHEETS = ['systems', 'registry', 'points', 'curves', 'plans', 'routine'];
+const SHEETS = ['systems', 'registry', 'points', 'curves', 'plans', 'routine', 'tecdoc'];
 const emptyRow = () => ({ label: '', region: '', calc: '', meas: '' });
-const DRAFT = { tpsId: '', algId: '', beamId: '', test: '5.1', date: '', staff: '', notes: '', conditions: '', norm: '', tol: {}, rows: [emptyRow(), emptyRow(), emptyRow()], verdict: '', naReason: '', stash: {}, cMeas: '', cNormMode: '', cNormAt: '', cHigh: 'high1', cMuDepth: '', cCalcSrc: 'rt', cCalc: '', cSaveDepth: '', pName: '', pTech: 'vmat', pDevice: '', gamma: [], gDose: '3', gDta: '2', gLocal: '', gThr: '10', gNorm: 'ref', gFrame: 'iso', gShift: ['', '', ''], rRef: '', rSrc: 'rt', rCur: '', rChecksum: '' };
+const DRAFT = { tpsId: '', algId: '', beamId: '', test: '5.1', date: '', staff: '', notes: '', conditions: '', norm: '', tol: {}, rows: [emptyRow(), emptyRow(), emptyRow()], verdict: '', naReason: '', stash: {}, cMeas: '', cNormMode: '', cNormAt: '', cHigh: 'high1', cMuDepth: '', cCalcSrc: 'rt', cCalc: '', cSaveDepth: '', pName: '', pTech: 'vmat', pDevice: '', gamma: [], gDose: '3', gDta: '2', gLocal: '', gThr: '10', gNorm: 'ref', gFrame: 'iso', gShift: ['', '', ''], rRef: '', rSrc: 'rt', rCur: '', rChecksum: '', tPhantom: 'CIRS 002LFC', tForms: {} };
 let draft = structuredClone(DRAFT);
 let sheet = 'systems';
 let statusEl = null;
@@ -77,7 +78,7 @@ const chip = (st) => {
 };
 
 /** Текущий выбор: система, алгоритм, пучок, тест (недоступные заменяются первыми подходящими). */
-function current(j, { curves = false, plans = false, points = false, routine = false } = {}) {
+function current(j, { curves = false, plans = false, points = false, routine = false, tecdoc = false } = {}) {
   const systems = j.tpsSystems ?? [];
   const tps = systems.find((s) => s.id === draft.tpsId) ?? systems.find((s) => !isRetired(s)) ?? systems[0] ?? null;
   const algs = tps?.algorithms ?? [];
@@ -86,7 +87,7 @@ function current(j, { curves = false, plans = false, points = false, routine = f
   const beams = tps ? tpsBeams(j, tps).filter((b) => kinds.includes(b.kind)) : [];
   const beam = beams.find((b) => b.beam.id === draft.beamId) ?? beams[0] ?? null;
   // листы показывают свои тесты: кривые, планы IMRT/VMAT (7.3–7.5) или остальные — в точках
-  const tests = beam ? testsFor(beam.kind).filter((t) => (curves ? isCurveTest(t.id) : plans ? t.mode === 'plan' : routine ? t.mode === 'routine' : points ? t.mode !== 'plan' && t.mode !== 'routine' : true)) : [];
+  const tests = !beam ? [] : tecdoc ? testsFor(beam.kind, { tecdoc: true }) : testsFor(beam.kind).filter((t) => (curves ? isCurveTest(t.id) : plans ? t.mode === 'plan' : routine ? t.mode === 'routine' : points ? t.mode !== 'plan' && t.mode !== 'routine' : true));
   const test = tests.find((t) => t.id === draft.test) ?? tests[0] ?? null;
   draft.tpsId = tps?.id ?? '';
   draft.algId = alg?.id ?? '';
@@ -103,6 +104,7 @@ function sheetsNav() {
     ['curves', 'tps/curves', L('Кривые из RT Dose', 'Curves from RT Dose')],
     ['plans', 'tps/plans', 'IMRT/VMAT'],
     ['routine', 'tps/routine', L('Плановый контроль', 'Routine QA')],
+    ['tecdoc', 'tps/tecdoc', 'TECDOC-1583'],
   ];
   return `<nav class="kv-pages" aria-label="${esc(L('Листы раздела', 'Section sheets'))}">${items.map(([k, to, t]) => `<a href="#${to}" data-goto="${to}" data-state="none"${k === sheet ? ' aria-current="page"' : ''}>${esc(t)}</a>`).join('')}</nav>`;
 }
@@ -1233,12 +1235,228 @@ function saveRoutineAsRef() {
   status(L(`Новый расчёт сохранён кривыми СП (версия ${c.tps.version || '—'}): его можно выбрать опорным.`, `The new calculation is stored as TPS curves (version ${c.tps.version || '—'}): it can be selected as the reference.`) + saved());
 }
 
+// ------------------------------------------------------------ лист «TECDOC-1583» (клинические случаи, с 0.96.0)
+// Формы прил. A для любого фантома: точки и критерии по умолчанию — CIRS 002LFC, метки, опорная точка и критерии
+// меняются под свой фантом (TECDOC-1583, прил. C). Форма своя у алгоритма, пучка и случая (draft.tForms).
+const caseOfTest = (id) => (id === 'TA1' ? 'A1' : String(id ?? '').replace(/^T/, ''));
+const fieldName = (c, f) => (f === SUM ? L('Σ сумма', 'Σ sum') : c && c.fields.length > 1 ? `${f}: ${c.fields.find((x) => x.id === f)?.gantry ?? ''}°` : '');
+const tKey = () => `${draft.algId}|${draft.beamId}|${draft.test}`;
+function tForm(caseId) {
+  const k = tKey();
+  draft.tForms = draft.tForms && typeof draft.tForms === 'object' ? draft.tForms : {};
+  let f = draft.tForms[k];
+  if (!f) {
+    const c = tecdocCase(caseId);
+    f = caseId === 'A1'
+      ? { contour: CONTOUR_DIMS.map((d) => ({ id: d.id, nominal: '', measured: '' })), contourTol: String(CONTOUR_TOL), method: '' }
+      : { ref: c?.ref ?? '', rows: c ? defaultRows(c).map((r) => ({ ...r, tol: r.tol == null ? '' : String(r.tol) })) : [], mu: (c?.fields ?? []).map((x) => ({ field: x.id, tps: '', manual: '' })), muTol: '' };
+    draft.tForms[k] = f;
+  }
+  return f;
+}
+
+function tecdocNow(caseId) {
+  const f = tForm(caseId);
+  if (caseId === 'A1') return { contour: compareContour(f.contour, f.contourTol) };
+  return { res: compareTecdoc(f.rows, f.ref), mu: compareMu(f.mu, f.muTol) };
+}
+
+const devCell = (v, ok, unit = '%') => `${fin(v) ? `${fmtSigned(v, 2)} ${unit}` : '—'}${ok === false ? ' <span class="chip error">!</span>' : ''}`;
+
+function tecdocSumHtml(caseId, now) {
+  if (caseId === 'A1') {
+    const r = now.contour;
+    if (!r.n) return `<p class="tps-result">${esc(L('Итог', 'Result'))}: ${chip('none')}</p>`;
+    return `<p class="tps-result">${esc(L('Итог', 'Result'))}: ${chip(r.status)} <small>${esc(L(`расстояний: ${r.n}, наибольшее расхождение ${fmt(r.maxAbs, 1)} мм (критерий ${tolNum(r.tol)} мм)`, `distances: ${r.n}, largest difference ${fmt(r.maxAbs, 1)} mm (criterion ${tolNum(r.tol)} mm)`))}</small></p>`;
+  }
+  const r = now.res;
+  const muOut = now.mu.some((m) => m.ok === false);
+  const st = !r.n ? 'none' : r.status === 'out' || muOut ? 'out' : r.status;
+  const errs = r.rows.filter((x) => x.error).length;
+  return `<p class="tps-result">${esc(L('Итог', 'Result'))}: ${chip(st)}${r.n ? ` <small>${esc(L(`точек: ${r.n}, вне критерия: ${r.nOut}${muOut ? ', МЕ вне допуска' : ''}; среднее ${fmtSigned(r.mean, 2)} %, наибольшее по модулю ${fmt(r.maxAbs, 2)} %`, `points: ${r.n}, out of criterion: ${r.nOut}${muOut ? ', MU out of tolerance' : ''}; mean ${fmtSigned(r.mean, 2)}%, largest magnitude ${fmt(r.maxAbs, 2)}%`))}</small>` : ''}</p>${errs ? `<p class="jlink-st warn">${esc(L('Нет измерения в опорной точке для части полей: отклонение по формуле A.1 считается от него.', 'No measurement at the reference point for some fields: the A.1 deviation is relative to it.'))}</p>` : ''}`;
+}
+
+/** Обновить отклонения и итог без перерисовки (фокус остаётся в поле). */
+function updateTecdocCells() {
+  const caseId = caseOfTest(draft.test);
+  const now = tecdocNow(caseId);
+  if (caseId === 'A1') {
+    now.contour.rows.forEach((r, i) => {
+      const td = document.querySelector(`[data-tcdev="${i}"]`);
+      if (td) td.innerHTML = devCell(r.dev, r.ok, L('мм', 'mm'));
+    });
+  } else {
+    now.res.rows.forEach((r, i) => {
+      const td = document.querySelector(`[data-tdev="${i}"]`);
+      if (td) td.innerHTML = r.error ? `<small class="muted">${esc(L('нет опорной', 'no reference'))}</small>` : devCell(r.dev, r.ok);
+    });
+    now.mu.forEach((m, i) => {
+      const td = document.querySelector(`[data-tmdev="${i}"]`);
+      if (td) td.innerHTML = devCell(m.dev, m.ok);
+    });
+  }
+  const sum = document.getElementById('tps-tsum');
+  if (sum) sum.innerHTML = tecdocSumHtml(caseId, now);
+}
+
+function tecdocCaseCard(c) {
+  const fieldsRows = c.fields.map((f) => `<tr><td>${esc(c.fields.length > 1 ? f.id : '—')}</td><td>${esc(f.size)}</td><td class="v">${esc(String(f.gantry))}°</td><td class="v">${esc(typeof f.coll === 'number' ? `${f.coll}°` : f.coll)}</td><td>${esc(f.extra || '—')}</td></tr>`).join('');
+  return `<section class="start-card plates-card"><h2><span class="step-no">2</span> ${esc(L(`Случай ${c.id}: ${c.title()}`, `Case ${c.id}: ${c.title()}`))}</h2>
+    <p>${esc(c.setup())}. ${esc(L(`Опорная точка — ${c.ref}; план — на 2 Гр в опорной точке; МЕ системы сравниваются с независимым расчётом.`, `Reference point ${c.ref}; plan for 2 Gy at the reference point; the system MU are compared with an independent calculation.`))}</p>
+    <div class="table-wrap"><table class="factors"><thead><tr><th>${esc(L('Поле', 'Field'))}</th><th>${esc(L('Размер, см', 'Size, cm'))}</th><th class="v">${esc(L('Гантри', 'Gantry'))}</th><th class="v">${esc(L('Коллиматор', 'Collimator'))}</th><th>${esc(L('Модификаторы', 'Modifiers'))}</th></tr></thead><tbody>${fieldsRows}</tbody></table></div>
+    <p class="sub-hint">${esc(L(`Точки — центры отверстий CIRS 002LFC (рис. A.3). Тесты TRS-430: ${c.trs()}. Другой фантом — замените метки точек и критерии под его геометрию (прил. C).`, `Points are the hole centres of CIRS 002LFC (Fig. A.3). TRS-430 tests: ${c.trs()}. Another phantom: replace the point labels and criteria for its geometry (App. C).`))} <small class="src">${esc(L(`IAEA TECDOC-1583, прил. A, табл. ${c.table}`, `IAEA TECDOC-1583, App. A, Tables ${c.table}`))}</small></p></section>`;
+}
+
+function tecdocPointsCard(c, f, now) {
+  const fieldOpts = (cur) => [...c.fields.map((x) => x.id), ...(c.fields.length > 1 ? [SUM] : [])].map((id) => opt(id, c.fields.length > 1 ? fieldName(c, id) : L('поле', 'field'), cur)).join('');
+  const rows = f.rows.map((r, i) => {
+    const x = now.res.rows[i];
+    const isRef = String(r.pt).trim() && String(r.pt).trim() === String(f.ref).trim();
+    return `<tr${isRef ? ' class="current"' : ''}>
+      <td><input type="text" class="num tps-tpt" data-tr="${i}" data-f="pt" value="${esc(r.pt)}" aria-label="${esc(L('Точка', 'Point'))}">${isRef ? ` <small class="muted">${esc(L('опорная', 'reference'))}</small>` : ''}</td>
+      ${c.fields.length > 1 ? `<td><select data-tr="${i}" data-f="field" aria-label="${esc(L('Поле', 'Field'))}">${fieldOpts(r.field)}</select></td>` : ''}
+      <td><input type="text" class="num" inputmode="decimal" data-tr="${i}" data-f="calc" value="${esc(r.calc)}" aria-label="${esc(L('Расчёт, Гр', 'Calculated, Gy'))}"></td>
+      <td><input type="text" class="num" inputmode="decimal" data-tr="${i}" data-f="meas" value="${esc(r.meas)}" aria-label="${esc(L('Измерение, Гр', 'Measured, Gy'))}"></td>
+      <td class="v" data-tdev="${i}">${x?.error ? `<small class="muted">${esc(L('нет опорной', 'no reference'))}</small>` : devCell(x?.dev, x?.ok)}</td>
+      <td><input type="text" class="num" inputmode="decimal" data-tr="${i}" data-f="tol" value="${esc(r.tol)}" placeholder="—" aria-label="${esc(L('Критерий, %', 'Criterion, %'))}"></td>
+      <td><button type="button" class="link-btn" data-tps-act="t-row-del" data-i="${i}" aria-label="${esc(L('Удалить точку', 'Delete the point'))}">×</button></td></tr>`;
+  }).join('');
+  return `<section class="start-card plates-card"><h2><span class="step-no">3</span> <span${tpsTip('tecdoc')}>${esc(L('Доза в точках', 'Dose at points'))}</span></h2>
+    <div class="grid"><div class="field"><label for="tps_tref">${esc(L('Опорная точка', 'Reference point'))}</label><input type="text" id="tps_tref" data-t="ref" value="${esc(f.ref)}"></div></div>
+    <div class="table-wrap"><table class="factors tps-tecdoc"><thead><tr><th>${esc(L('Точка', 'Point'))}</th>${c.fields.length > 1 ? `<th>${esc(L('Поле', 'Field'))}</th>` : ''}<th>${esc(L('Расчёт, Гр', 'Calculated, Gy'))}</th><th>${esc(L('Измерение, Гр', 'Measured, Gy'))}</th><th class="v">${esc(L('Отклонение', 'Deviation'))}</th><th>${esc(L('Критерий, %', 'Criterion, %'))}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="actions"><button type="button" data-tps-act="t-row-add">${esc(L('Добавить точку', 'Add a point'))}</button><button type="button" data-tps-act="t-reset">${esc(L('Точки и критерии TECDOC (CIRS 002LFC)', 'TECDOC points and criteria (CIRS 002LFC)'))}</button></div>
+    <p class="sub-hint">${esc(L('Отклонение по формуле A.1: 100·(расчёт − измерение)/измерение в опорной точке; у нескольких полей — в опорной точке того же поля, у суммы — сумма в опорной точке. Каждое облучение повторить не меньше трёх раз и взять среднее. Критерий — из таблиц случая; у суммы полей TECDOC критерия не даёт (справочно или свой).', 'Deviation by formula A.1: 100·(calculation − measurement)/measurement at the reference point; with several fields, at the reference point of the same field; for the sum, the sum at the reference point. Repeat each irradiation at least three times and average. The criterion is from the case tables; TECDOC gives none for the field sum (for information, or your own).'))}</p></section>`;
+}
+
+function tecdocMuCard(c, f, now) {
+  const rows = f.mu.map((m, i) => `<tr><td>${esc(c.fields.length > 1 ? fieldName(c, m.field) : L('поле', 'field'))}</td>
+    <td><input type="text" class="num" inputmode="decimal" data-tm="${i}" data-f="tps" value="${esc(m.tps)}" aria-label="${esc(L('МЕ системы', 'TPS MU'))}"></td>
+    <td><input type="text" class="num" inputmode="decimal" data-tm="${i}" data-f="manual" value="${esc(m.manual)}" aria-label="${esc(L('МЕ независимого расчёта', 'Independent MU'))}"></td>
+    <td class="v" data-tmdev="${i}">${devCell(now.mu[i]?.dev, now.mu[i]?.ok)}</td></tr>`).join('');
+  return `<section class="start-card plates-card"><h2><span class="step-no">4</span> <span${tpsTip('tecdocMu')}>${esc(L('МЕ: система против независимого расчёта', 'MU: system against independent calculation'))}</span></h2>
+    <div class="table-wrap"><table class="factors"><thead><tr><th>${esc(L('Поле', 'Field'))}</th><th>${esc(L('МЕ системы', 'TPS MU'))}</th><th>${esc(L('МЕ независимого расчёта', 'Independent MU'))}</th><th class="v">${esc(L('Отклонение', 'Deviation'))}</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="grid"><div class="field"><label for="tps_tmutol">${esc(L('Допуск отделения, %', 'Department tolerance, %'))}</label><input type="text" class="num" inputmode="decimal" id="tps_tmutol" data-t="muTol" value="${esc(f.muTol)}" placeholder="${esc(L('справочно', 'for information'))}"></div></div></section>`;
+}
+
+function tecdocContourCard(f, now) {
+  const rows = f.contour.map((r, i) => `<tr><td>${esc(CONTOUR_DIMS.find((d) => d.id === r.id)?.name() ?? r.id)}</td>
+    <td><input type="text" class="num" inputmode="decimal" data-tc="${i}" data-f="nominal" value="${esc(r.nominal)}" aria-label="${esc(L('По образцу, мм', 'Master copy, mm'))}"></td>
+    <td><input type="text" class="num" inputmode="decimal" data-tc="${i}" data-f="measured" value="${esc(r.measured)}" aria-label="${esc(L('По контуру, мм', 'Contour, mm'))}"></td>
+    <td class="v" data-tcdev="${i}">${devCell(now.contour.rows[i]?.dev, now.contour.rows[i]?.ok, L('мм', 'mm'))}</td></tr>`).join('');
+  return `<section class="start-card plates-card"><h2><span class="step-no">2</span> <span${tpsTip('contour')}>${esc(L('Контур фантома: расстояния A–E', 'Phantom contour: distances A–E'))}</span></h2>
+    <p>${esc(L('Сравните размеры по эталонному чертежу (master copy) с контуром, построенным в системе по КТ (окно и уровень — как в работе; вручную и автоматически, если можно) или оцифрованным. Другой фантом — свои размеры.', 'Compare the dimensions of the master copy with the contour built in the system from CT (window and level as in clinical use; manually and automatically, if possible) or digitized. Another phantom: its own dimensions.'))}</p>
+    <div class="grid"><div class="field span-2"><label for="tps_tmethod">${esc(L('Как построен контур', 'How the contour was made'))}</label><input type="text" id="tps_tmethod" data-t="method" value="${esc(f.method)}" placeholder="${esc(L('например, КТ, автоконтур, окно −400…+400', 'e.g. CT, auto-contour, window −400…+400'))}"></div>
+      <div class="field"><label for="tps_tctol">${esc(L('Критерий, мм', 'Criterion, mm'))}</label><input type="text" class="num" inputmode="decimal" id="tps_tctol" data-t="contourTol" value="${esc(f.contourTol)}"></div></div>
+    <div class="table-wrap"><table class="factors tps-contour"><thead><tr><th>${esc(L('Расстояние', 'Distance'))}</th><th>${esc(L('По образцу, мм', 'Master copy, mm'))}</th><th>${esc(L('По контуру, мм', 'Contour, mm'))}</th><th class="v">${esc(L('Разница', 'Difference'))}</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="sub-hint">${esc(L('Электронная плотность по КТ (анатомический случай 2, ±0,02, около ±20 HU) — тест 6.1 на листе «Сравнение в точках».', 'Electron density from CT (anatomical case 2, ±0.02, about ±20 HU) is test 6.1 on the Point comparison sheet.'))} <a href="#tps/points" data-goto="tps/points">${esc(L('Сравнение в точках', 'Point comparison'))} →</a></p></section>`;
+}
+
+function tecdocSummaryCard(j, c, n) {
+  const last = tecdocSummary(j, { tpsId: c.tps.id, algId: c.alg.id, beamId: c.beam.beam.id });
+  const ids = ['A1', ...TECDOC_CASES.map((x) => x.id)];
+  const rows = ids.map((id) => {
+    const x = last[id];
+    const title = id === 'A1' ? L('Контур фантома (анатомический случай 1)', 'Phantom contour (anatomical case 1)') : `${L('Случай', 'Case')} ${id}: ${tecdocCase(id).title()}`;
+    const maxAbs = x?.summary?.regions?.[0]?.maxAbs;
+    return `<tr${x?.test === draft.test ? ' class="current"' : ''}><td>${esc(title)}</td><td>${esc(x ? fmtDate(x.date) : '—')}</td><td>${esc(x?.tecdoc?.phantom ?? '')}</td><td class="v">${esc(fin(maxAbs) ? `${fmt(maxAbs, id === 'A1' ? 1 : 2)} ${id === 'A1' ? L('мм', 'mm') : '%'}` : '—')}</td><td>${chip(x ? checkStatus(x) : 'none')}</td><td>${x ? `<button type="button" class="link-btn" data-tps-open="${esc(x.id)}">${esc(L('Открыть', 'Open'))}</button>` : ''}</td></tr>`;
+  }).join('');
+  return `<section class="start-card plates-card"><h2><span class="step-no">${n}</span> ${esc(L('Сводка по случаям (как табл. A.18)', 'Summary by case (as Table A.18)'))}</h2>
+    <p class="sub-hint">${esc(L('Последняя запись каждого случая для выбранных алгоритма и пучка.', 'The last record of each case for the selected algorithm and beam.'))}</p>
+    <div class="table-wrap"><table class="factors tps-a18"><thead><tr><th>${esc(L('Случай', 'Case'))}</th><th>${esc(L('Дата', 'Date'))}</th><th>${esc(L('Фантом', 'Phantom'))}</th><th class="v">${esc(L('Наиб. отклонение', 'Largest deviation'))}</th><th>${esc(L('Итог', 'Result'))}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}
+
+function tecdocHtml(j) {
+  const c = current(j, { tecdoc: true });
+  const need = needSystemHtml(j, c);
+  const caseOpts = c.tests.map((t) => {
+    const id = caseOfTest(t.id);
+    return opt(t.id, id === 'A1' ? L('Анатомический 1: контур фантома', 'Anatomical 1: phantom contour') : `${L('Случай', 'Case')} ${id}: ${tecdocCase(id).title()}`, c.test?.id);
+  }).join('');
+  const sel = `<section class="start-card plates-card"><h2><span class="step-no">1</span> ${esc(L('Что проверяется', 'What is checked'))}</h2><div class="grid">${selectorHtml(c, { withBeam: true })}
+    ${c.test ? `<div class="field span-2"><label for="tps_test"><span${tpsTip('tecdoc')}>${esc(L('Случай TECDOC-1583', 'TECDOC-1583 case'))}</span></label><select id="tps_test" data-sel="test">${caseOpts}</select></div>` : ''}</div>`;
+  if (need || !c.test) return `${introHtml()}<div class="sc-layout">${sel}</section>${need}${!need && !c.test ? `<section class="start-card plates-card"><p class="start-when">${esc(L('Клинические случаи TECDOC-1583 — для пучков фотонов.', 'TECDOC-1583 clinical cases apply to photon beams.'))}</p></section>` : ''}</div>`;
+  const caseId = caseOfTest(c.test.id);
+  const tc = tecdocCase(caseId);
+  const f = tForm(caseId);
+  const now = tecdocNow(caseId);
+  const head = `${sel}
+    <div class="grid">
+      <div class="field span-2"><label for="tps_tph">${esc(L('Фантом', 'Phantom'))}</label><input type="text" id="tps_tph" data-d="tPhantom" value="${esc(draft.tPhantom ?? TECDOC_PHANTOM)}" list="tps_tphs"><datalist id="tps_tphs"><option value="${esc(TECDOC_PHANTOM)}"></datalist></div>
+      <div class="field"><label for="tps_date">${esc(L('Дата проверки', 'Check date'))}</label><input type="date" id="tps_date" data-d="date" value="${esc(draft.date || today())}"></div>
+      <div class="field span-2"><label for="tps_staff">${esc(L('Сотрудники', 'Staff'))}</label><div class="combo" data-list="staff"><input type="text" id="tps_staff" data-d="staff" value="${esc(draft.staff)}"></div></div>
+    </div>
+    <p class="sub-hint">${esc(L('Клиническая проверка системы по IAEA TECDOC-1583: путь от КТ фантома до дозы в его точках — как у пациента. Расчёт в той сетке, что в работе; каждый алгоритм — отдельно. Дополняет тесты MPPG 5.b и в реестр не входит.', 'Clinical commissioning per IAEA TECDOC-1583: from the phantom CT to the dose at its points, as for a patient. Calculate with the clinical grid; each algorithm separately. Complements the MPPG 5.b tests and is not part of the registry.'))}</p></section>`;
+  const body = caseId === 'A1' ? tecdocContourCard(f, now) : `${tecdocCaseCard(tc)}${tecdocPointsCard(tc, f, now)}${tecdocMuCard(tc, f, now)}`;
+  const verdict = `<section class="start-card plates-card"><h2><span class="step-no">${caseId === 'A1' ? 3 : 5}</span> <span${tpsTip('verdict')}>${esc(L('Итог и запись в журнал', 'Result and journal record'))}</span></h2>
+    <div id="tps-tsum">${tecdocSumHtml(caseId, now)}</div>
+    <div class="grid">
+      <div class="field span-2"><label for="tps_verdict">${esc(L('Решение физика', 'Physicist decision'))}</label><select id="tps_verdict" data-d="verdict">${opt('', L('по критериям (автоматически)', 'by criteria (automatic)'), draft.verdict)}${opt('accept', L('принято', 'accepted'), draft.verdict)}${opt('reject', L('не принято', 'not accepted'), draft.verdict)}</select></div>
+      <div class="field span-2"><label for="tps_notes">${esc(L('Примечание, основание решения', 'Notes, reason for the decision'))}</label><input type="text" id="tps_notes" data-d="notes" value="${esc(draft.notes)}"></div>
+    </div>
+    <div class="actions"><button type="button" class="primary" data-tps-act="record-tecdoc">${esc(L('Записать в журнал', 'Record to the journal'))}</button></div></section>`;
+  const n = caseId === 'A1' ? 4 : 6;
+  return `${introHtml()}<div class="sc-layout">${head}${body}${verdict}${tecdocSummaryCard(j, c, n)}${checksHtml(j, c, n + 1)}</div>`;
+}
+
+function recordTecdoc() {
+  const j = getJournal();
+  const c = current(j, { tecdoc: true });
+  if (!c.test) return;
+  const caseId = caseOfTest(c.test.id);
+  const f = tForm(caseId);
+  const input = { tpsId: draft.tpsId, algId: draft.algId, beamId: draft.beamId, date: draft.date || today(), staff: draft.staff, notes: draft.notes, verdict: draft.verdict, caseId, phantom: draft.tPhantom ?? TECDOC_PHANTOM, ...f };
+  const dry = recordTecdocCheck(structuredClone(j), input);
+  if (dry.error) return status(dry.error);
+  let res = null;
+  updateJournal((jj) => {
+    res = recordTecdocCheck(jj, input);
+    return jj;
+  }, 'tps');
+  const st = checkStatus(res.record);
+  const name = caseId === 'A1' ? L('проверка контура', 'contour check') : L(`случай ${caseId}`, `case ${caseId}`);
+  status(L(`TECDOC-1583, ${name}: записано в журнал (${fmtDate(res.record.date)}), ${STATUS_CHIP[st]()[1]}.`, `TECDOC-1583, ${name}: recorded (${fmtDate(res.record.date)}), ${STATUS_CHIP[st]()[1]}.`) + (res.replaced ? L(' Запись этого фантома за этот день заменена.', ' The record of this phantom for this day was replaced.') : '') + saved());
+}
+
+/** Открыть запись случая в форме. */
+function openTecdoc(x) {
+  const caseId = x.tecdoc.caseId;
+  draft = { ...draft, tpsId: x.tpsId, algId: x.algId, beamId: x.beamId, test: x.test, date: x.date, staff: x.staff ?? '', notes: x.notes ?? '', verdict: x.verdict ?? '', tPhantom: x.tecdoc.phantom ?? TECDOC_PHANTOM };
+  draft.tForms = { ...(draft.tForms ?? {}) };
+  const s = (v, d) => (fin(v) ? fmt(v, d) : '');
+  if (caseId === 'A1') {
+    draft.tForms[tKey()] = {
+      contour: CONTOUR_DIMS.map((d) => {
+        const r = (x.rows ?? []).find((k) => k.label === d.id);
+        return { id: d.id, nominal: s(r?.meas, 1), measured: s(r?.calc, 1) };
+      }),
+      contourTol: String(x.rows?.[0]?.tol ?? CONTOUR_TOL),
+      method: x.tecdoc.method ?? '',
+    };
+  } else {
+    const c = tecdocCase(caseId);
+    draft.tForms[tKey()] = {
+      ref: x.tecdoc.ref ?? c?.ref ?? '',
+      rows: (x.rows ?? []).map((r) => ({ pt: r.pt ?? r.label ?? '', field: r.field ?? 'F1', tol: fin(r.tol) ? String(r.tol).replace('.', ',') : '', calc: s(r.calc, 3), meas: s(r.meas, 3) })),
+      mu: (c?.fields ?? []).map((fl) => {
+        const m = (x.tecdoc.mu ?? []).find((k) => k.field === fl.id);
+        return { field: fl.id, tps: s(m?.tps, 1), manual: s(m?.manual, 1) };
+      }),
+      muTol: fin(x.tecdoc.muTol) ? String(x.tecdoc.muTol).replace('.', ',') : '',
+    };
+  }
+  persist();
+  if (sheet === 'tecdoc') render();
+  else go('tps/tecdoc');
+  status(L(`Открыта запись TECDOC-1583 от ${fmtDate(x.date)}.`, `TECDOC-1583 record of ${fmtDate(x.date)} opened.`));
+  window.scrollTo({ top: 0 });
+}
+
 // ------------------------------------------------------------ отрисовка
 function render() {
   const root = $('#tps-root');
   if (!root) return;
   const j = getJournal();
-  const body = !tpsCandidateBeams(j).length && !(j.tpsSystems ?? []).length ? noBeamsHtml() : sheet === 'registry' ? registryHtml(j) : sheet === 'points' ? pointsHtml(j) : sheet === 'curves' ? curvesHtml(j) : sheet === 'plans' ? plansHtml(j) : sheet === 'routine' ? routineHtml(j) : systemsHtml(j);
+  const body = !tpsCandidateBeams(j).length && !(j.tpsSystems ?? []).length ? noBeamsHtml() : sheet === 'registry' ? registryHtml(j) : sheet === 'points' ? pointsHtml(j) : sheet === 'curves' ? curvesHtml(j) : sheet === 'plans' ? plansHtml(j) : sheet === 'routine' ? routineHtml(j) : sheet === 'tecdoc' ? tecdocHtml(j) : systemsHtml(j);
   root.innerHTML = `${sheetsNav()}${body}`;
   drawCurves();
   persist();
@@ -1333,6 +1551,8 @@ function openCheck(id) {
     window.scrollTo({ top: 0 });
     return;
   }
+  // случай TECDOC-1583 — на листе «TECDOC-1583»: точки, МЕ или контур
+  if (x.tecdoc) return openTecdoc(x);
   // плановый контроль — на листе «Плановый контроль»: итог по кривым
   if (x.routine) {
     draft = { ...draft, tpsId: x.tpsId, algId: x.algId, beamId: x.beamId, test: x.test };
@@ -1422,6 +1642,24 @@ export function initTps() {
       updateCalc();
       return;
     }
+    // форма случая TECDOC-1583: точки, МЕ, контур, опорная точка и допуски
+    if (t.dataset.tr != null || t.dataset.tm != null || t.dataset.tc != null || t.dataset.t) {
+      const f = tForm(caseOfTest(draft.test));
+      if (t.dataset.tr != null) {
+        const r = f.rows[Number(t.dataset.tr)];
+        if (r) r[t.dataset.f] = t.value;
+      } else if (t.dataset.tm != null) {
+        const m = f.mu[Number(t.dataset.tm)];
+        if (m) m[t.dataset.f] = t.value;
+      } else if (t.dataset.tc != null) {
+        const r = f.contour[Number(t.dataset.tc)];
+        if (r) r[t.dataset.f] = t.value;
+      } else f[t.dataset.t] = t.value;
+      persist();
+      if (t.tagName === 'SELECT') render();
+      else updateTecdocCells();
+      return;
+    }
     // строки γ и сдвиг своей γ (лист «IMRT/VMAT»)
     if (t.dataset.g != null && t.tagName !== 'SELECT') {
       const g = gammaRows()[Number(t.dataset.g)];
@@ -1508,7 +1746,7 @@ export function initTps() {
     if (t.dataset.sel) {
       stash();
       draft[t.dataset.sel] = t.value;
-      current(getJournal(), { curves: sheet === 'curves', plans: sheet === 'plans', points: sheet === 'points', routine: sheet === 'routine' });
+      current(getJournal(), { curves: sheet === 'curves', plans: sheet === 'plans', points: sheet === 'points', routine: sheet === 'routine', tecdoc: sheet === 'tecdoc' });
       unstash();
       persist();
       render();
@@ -1667,6 +1905,25 @@ export function initTps() {
     else if (a === 'record-plan') recordPlan();
     else if (a === 'record-routine') recordRoutine();
     else if (a === 'r-save') saveRoutineAsRef();
+    else if (a === 'record-tecdoc') recordTecdoc();
+    else if (a === 't-row-add' || a === 't-row-del' || a === 't-reset') {
+      const caseId = caseOfTest(draft.test);
+      const f = tForm(caseId);
+      const c = tecdocCase(caseId);
+      if (a === 't-row-add') f.rows.push({ pt: '', field: c?.fields[0]?.id ?? 'F1', tol: '', calc: '', meas: '' });
+      else if (a === 't-row-del') f.rows.splice(Number(b.dataset.i), 1);
+      else if (c) {
+        // точки и критерии — по TECDOC (CIRS 002LFC); введённые дозы сохраняются там, где точка и поле совпали
+        const old = f.rows;
+        f.ref = c.ref;
+        f.rows = defaultRows(c).map((r) => {
+          const o = old.find((k) => String(k.pt).trim() === r.pt && k.field === r.field);
+          return { ...r, tol: r.tol == null ? '' : String(r.tol), calc: o?.calc ?? '', meas: o?.meas ?? '' };
+        });
+      }
+      persist();
+      render();
+    }
     else if (a === 'g-add') {
       draft.gamma = [...gammaRows(), gammaRows().length ? { dose: '2', dta: '2', local: true, threshold: '10', pass: '', source: 'report' } : { dose: '3', dta: '2', local: false, threshold: '10', pass: '', source: 'report' }];
       persist();

@@ -80,14 +80,17 @@ export const TESTS = [
   T('7.5', 'photon', 'plan', () => L('Внешняя проверка (антропоморфный фантом)', 'External review (anthropomorphic phantom)'), { rxLow: 5 }, () => L(`${MPPG}, табл. 8, 9, разд. 7.2, рек. 7`, `${MPPG}, Tables 8, 9, Sec. 7.2, rec. 7`), { plans: 2, e2e: true }),
   // плановый контроль (с 0.95.0): пересчёт опорных планов после обновления СП и ежегодно — 1 %/1 мм к опорному расчёту
   T('9.1', 'any', 'routine', () => L('Плановый контроль: пересчёт опорных планов (ежегодно и после обновления)', 'Routine QA: recalculation of reference plans (annually and after upgrades)'), {}, () => L(`${MPPG}, разд. 9, 9.1, рек. 5; ${TECDOC}, прил. D, QC Test 8, 9`, `${MPPG}, Sec. 9, 9.1, rec. 5; ${TECDOC}, App. D, QC Tests 8, 9`)),
+  // клинические случаи IAEA TECDOC-1583, прил. A (с 0.96.0): лист «TECDOC-1583», в реестр MPPG 5.b не входят
+  T('TA1', 'photon', 'tecdoc', () => L('TECDOC: контур фантома (расстояния A–E)', 'TECDOC: phantom contour (distances A–E)'), {}, () => L(`${TECDOC}, прил. A, случай 1 (анатомический), табл. A.1`, `${TECDOC}, App. A, case 1 (anatomical), Table A.1`), { set: 'tecdoc' }),
+  ...['1', '2', '3', '4', '5', '6', '7', '8'].map((n) => T(`T${n}`, 'photon', 'tecdoc', () => L(`TECDOC: случай ${n}`, `TECDOC: case ${n}`), {}, () => L(`${TECDOC}, прил. A, случай ${n}`, `${TECDOC}, App. A, case ${n}`), { set: 'tecdoc' })),
   T('8.1', 'electron', 'points', () => L('Доза на МЕ в условиях калибровки', 'Dose per MU under calibration conditions'), { local: 0.5 }, () => L(`${MPPG}, табл. 10`, `${MPPG}, Table 10`), { prefill: 'cal', unit: () => L('сГр/МЕ', 'cGy/MU') }),
   T('8.2', 'electron', 'points', () => L('Фигурные вырезки при обычном и увеличенном РИП', 'Custom cutouts at standard and extended SSD'), { enorm: 3, edta: 3 }, () => L(`${MPPG}, табл. 10, разд. 8.2`, `${MPPG}, Table 10, Sec. 8.2`)),
   T('8.3', 'electron', 'points', () => L('Неровная поверхность и косое падение', 'Surface irregularities and obliquity'), { enorm: 5 }, () => L(`${MPPG}, табл. 10, разд. 8.2`, `${MPPG}, Table 10, Sec. 8.2`)),
   T('8.4', 'electron', 'points', () => L('Неоднородность', 'Inhomogeneity test'), { local: 7 }, () => L(`${MPPG}, табл. 10`, `${MPPG}, Table 10`)),
 ];
 export const testOf = (id) => TESTS.find((t) => t.id === id) ?? null;
-/** Тесты вида пучка; kind 'any' — общие (плановый контроль) — в конце. */
-export const testsFor = (kind) => [...TESTS.filter((t) => t.kind === kind), ...TESTS.filter((t) => t.kind === 'any')];
+/** Тесты MPPG 5.b вида пучка; kind 'any' — общие (плановый контроль) — в конце. Случаи TECDOC-1583 — только с tecdoc. */
+export const testsFor = (kind, { tecdoc = false } = {}) => [...TESTS.filter((t) => t.kind === kind), ...TESTS.filter((t) => t.kind === 'any')].filter((t) => (t.set === 'tecdoc') === tecdoc);
 
 export const TPS_DEFAULTS = { id: '', name: '', product: 'monaco', version: '', since: '', notes: '', retired: '', algorithms: [], beams: [], na: {}, curves: [] };
 export const ALG_DEFAULTS = { id: '', algo: 'xvmc', name: '', version: '', grid: '', notes: '' };

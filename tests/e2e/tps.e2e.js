@@ -49,7 +49,7 @@ test('система планирования: карточка, реестр, 5
   await page.click('.modules a[data-module="tps"]');
   await page.waitForSelector('#tps-root .kv-pages');
   assert.match(await page.title(), /Система планирования — проверка модели/);
-  assert.deepEqual(norm(await page.locator('#tps-root .kv-pages a').allInnerTexts()), ['Системы', 'Реестр тестов', 'Сравнение в точках', 'Кривые из RT Dose', 'IMRT/VMAT', 'Плановый контроль']);
+  assert.deepEqual(norm(await page.locator('#tps-root .kv-pages a').allInnerTexts()), ['Системы', 'Реестр тестов', 'Сравнение в точках', 'Кривые из RT Dose', 'IMRT/VMAT', 'Плановый контроль', 'TECDOC-1583']);
 
   // система Monaco: XVMC по умолчанию, добавить Collapsed Cone, отметить пучки (⁶⁰Co в списке нет)
   await page.click('button[data-tps-act="add"][data-product="monaco"]');
@@ -320,5 +320,48 @@ test('плановый контроль: опорные кривые СП, пе�
   const tpsLink = norm(await page.locator('.bs-row[data-link="tps"]').allTextContents()).join(' | ');
   assert.match(tpsLink, /совпадает с опорным расчётом/);
   assert.match(tpsLink, /срок 01\.12\.2027/);
+  assert.deepEqual(errors, []);
+});
+
+test('TECDOC-1583: случай 1 по формуле A.1, свой фантом, МЕ, сводка как A.18, реестр MPPG не меняется', async () => {
+  const { page, errors } = await openPage(browser);
+  const j0 = { ...JOURNAL, tpsSystems: [{ id: 't1', product: 'monaco', version: '6.1.4', algorithms: [{ id: 'a1', algo: 'cc', grid: '3' }], beams: ['b6'] }] };
+  await seed(page, j0);
+  await page.goto(`${server.url}/index.html#tps/tecdoc`);
+  await page.waitForSelector('#tps_test');
+  assert.equal(await page.locator('#tps_test option').count(), 9);
+  await page.selectOption('#tps_test', 'T1');
+  await page.waitForSelector('table.tps-tecdoc');
+  // точки CIRS 002LFC и критерии табл. A.3
+  const pts = await page.locator('table.tps-tecdoc [data-f="pt"]').evaluateAll((i) => i.map((x) => x.value));
+  assert.deepEqual(pts, ['1', '3', '5', '9', '10']);
+  const tols = await page.locator('table.tps-tecdoc [data-f="tol"]').evaluateAll((i) => i.map((x) => x.value));
+  assert.deepEqual(tols, ['2', '2', '2', '4', '3']);
+  await page.fill('#tps_tph', 'EasyCube');
+  const rows = page.locator('table.tps-tecdoc tbody tr');
+  const vals = [['2,05', '2,02'], ['2,00', '2,00'], ['1,52', '1,50'], ['1,10', '1,02'], ['1,30', '1,29']];
+  for (let i = 0; i < vals.length; i++) {
+    await rows.nth(i).locator('[data-f="calc"]').fill(vals[i][0]);
+    await rows.nth(i).locator('[data-f="meas"]').fill(vals[i][1]);
+  }
+  // точка 9: 0,08 Гр от 2,00 Гр опорной точки 3 — 4 %, в критерии 4 %
+  assert.deepEqual(norm(await page.locator('[data-tdev]').allInnerTexts()), ['+1,50 %', '±0,00 %', '+1,00 %', '+4,00 %', '+0,50 %']);
+  assert.match(await page.locator('#tps-tsum').innerText(), /в допуске/);
+  await page.fill('[data-tm="0"][data-f="tps"]', '245');
+  await page.fill('[data-tm="0"][data-f="manual"]', '240');
+  await page.fill('#tps_tmutol', '2');
+  assert.match(await page.locator('#tps-tsum').innerText(), /вне допуска/);
+  await page.click('button[data-tps-act="record-tecdoc"]');
+  await page.waitForFunction(() => /записано в журнал/.test(document.getElementById('tps-status').textContent));
+  const j = await journalOf(page);
+  const rec = j.tpsChecks.find((c) => c.test === 'T1');
+  assert.equal(rec.tecdoc.phantom, 'EasyCube');
+  assert.equal(rec.summary.status, 'out');
+  assert.equal(rec.tecdoc.mu[0].dev, 2.08);
+  assert.match(norm(await page.locator('table.tps-a18 tbody tr').allInnerTexts())[1], /EasyCube.*4,00 %.*вне допуска/);
+  // реестр MPPG 5.b — без случаев TECDOC
+  await page.click('#tps-root .kv-pages a[data-goto="tps/registry"]');
+  await page.waitForSelector('.tps-counts');
+  assert.ok(!(await page.locator('table.tps-reg').innerText()).includes('TECDOC'));
   assert.deepEqual(errors, []);
 });
