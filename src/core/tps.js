@@ -285,7 +285,7 @@ export function recordTpsCheck(j, input, { today = localToday() } = {}) {
   if (!found || !tps.beams.includes(input.beamId)) return { error: L('Выберите пучок, который считается в этой системе.', 'Select a beam calculated in this system.') };
   const t = testOf(input.test);
   const kind = beamKind(found.beam);
-  if (!t || t.kind !== kind) return { error: L('Этот тест не относится к виду пучка.', 'This test does not apply to the beam type.') };
+  if (!t || (t.kind !== kind && t.kind !== 'any')) return { error: L('Этот тест не относится к виду пучка.', 'This test does not apply to the beam type.') };
   if (!ALGORITHMS[alg.algo]?.kinds.includes(kind)) return { error: L('Алгоритм не считает пучки этого вида.', 'The algorithm does not calculate beams of this type.') };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(input.date ?? ''))) return { error: L('Укажите дату проверки.', 'Enter the check date.') };
   const fut = futureDateError(input.date, today);
@@ -297,7 +297,12 @@ export function recordTpsCheck(j, input, { today = localToday() } = {}) {
   const curve = input._curve ?? null;
   // план IMRT/VMAT (core/tps-plan.js, recordTpsPlanCheck, с 0.94.0): камера в точках и строки γ
   const plan = input._plan ?? null;
-  if (plan) {
+  // плановый контроль (core/tps-routine.js, recordTpsRoutine, с 0.95.0): пересчёт опорных кривых
+  const routine = input._routine ?? null;
+  if (routine) {
+    res = routine.res;
+    if (!res?.n) return { error: L('Нет ни одной сравнённой кривой.', 'No curve has been compared.') };
+  } else if (plan) {
     res = plan.res;
     if (!res?.n) return { error: L('Введите хотя бы одну точку камеры или строку γ-анализа.', 'Enter at least one chamber point or one γ analysis row.') };
     if (res.status === 'notol' && !verdict) return { error: L('Решающего числа нет (камеры нет, а γ — не 3 %/2 мм с порогом 10 %): примите решение (принято / не принято) и опишите основание.', 'There is no deciding figure (no chamber, and γ is not 3%/2 mm with a 10% threshold): decide (accepted / not accepted) and describe the reason.') };
@@ -310,8 +315,9 @@ export function recordTpsCheck(j, input, { today = localToday() } = {}) {
     if (!res.n) return { error: L('Введите хотя бы одну точку: расчёт СП и измерение.', 'Enter at least one point: TPS calculation and measurement.') };
     if (res.status === 'notol' && !verdict) return { error: L('Источник не даёт числа допуска для этого теста: задайте свой допуск или примите решение (принято / не принято).', 'The source gives no tolerance figure for this test: set your own tolerance or decide (accepted / not accepted).') };
   } else if (t.mode === 'plan') return { error: L('Проверка плана записывается с листа «IMRT/VMAT»: камера в точках и γ-анализ.', 'A plan check is recorded on the IMRT/VMAT sheet: chamber points and γ analysis.') };
+  else if (t.mode === 'routine') return { error: L('Плановый контроль записывается с листа «Плановый контроль»: пересчёт опорных кривых.', 'Routine QA is recorded on the Routine QA sheet: recalculation of the reference curves.') };
   else if (!verdict) return { error: L('Отметьте итог: принято или не принято.', 'Mark the result: accepted or not accepted.') };
-  if (verdict && !String(input.notes ?? '').trim() && ((t.mode === 'judge' && !curve && !plan) || (res && res.status !== (verdict === 'accept' ? 'pass' : 'out')))) {
+  if (verdict && !String(input.notes ?? '').trim() && ((t.mode === 'judge' && !curve && !plan && !routine) || (res && res.status !== (verdict === 'accept' ? 'pass' : 'out')))) {
     return { error: L('Решение физика расходится с допуском или тест оценивается без чисел: опишите основание в примечании.', 'The physicist’s decision differs from the tolerance, or the test is judged without figures: describe the reason in the notes.') };
   }
   const list = j.tpsChecks ?? [];
@@ -333,12 +339,13 @@ export function recordTpsCheck(j, input, { today = localToday() } = {}) {
     verdict,
     norm: curve ? null : res ? round(num(input.norm)) : null,
     tol: Object.fromEntries(Object.entries(input.tol ?? {}).map(([k, v]) => [k, num(v)]).filter(([k, v]) => t.regions?.[k] !== undefined && fin(v) && v > 0)),
-    rows: curve ? curve.rows : res ? res.rows.filter((r) => fin(r.calc) && fin(r.meas)).map((r) => ({ label: r.label, region: r.region, calc: round(r.calc, 6), meas: round(r.meas, 6), dev: round(r.dev), tol: fin(r.tol) ? r.tol : null })) : [],
+    rows: curve ? curve.rows : routine ? [] : res ? res.rows.filter((r) => fin(r.calc) && fin(r.meas)).map((r) => ({ label: r.label, region: r.region, calc: round(r.calc, 6), meas: round(r.meas, 6), dev: round(r.dev), tol: fin(r.tol) ? r.tol : null })) : [],
     summary: res
       ? { status: res.status, n: res.n, regions: res.regions.map((g) => ({ region: g.region, n: g.n, mean: round(g.mean), sd: round(g.sd), delta: round(g.delta), maxAbs: fin(g.maxAbs) ? round(g.maxAbs) : null, nOut: g.nOut, tol: fin(g.tol) ? g.tol : null, ...(fin(g.passPct) ? { passPct: round(g.passPct, 2) } : {}) })) }
       : { status: 'judge', n: 0, regions: [] },
     ...(curve ? { curve: curve.meta } : {}),
     ...(plan ? { plan: plan.meta, gamma: plan.gamma } : {}),
+    ...(routine ? { routine: routine.meta } : {}),
     saved: new Date().toISOString(),
   };
   j.tpsChecks = [...list.filter((c) => c.id !== record.id), record].sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.saved ?? '').localeCompare(String(b.saved ?? '')));

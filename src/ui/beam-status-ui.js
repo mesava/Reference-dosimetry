@@ -47,6 +47,10 @@ const LINKS = [
     pop('Выходные факторы', ['Последнее измерение выходных факторов (лист «Выходные факторы») относительно базовой таблицы: сколько полей в допуске (1 % от 4×4 см, 2 % для меньших). Срок следующего — интервал методики (по умолчанию раз в год).'], `${MPPG}, табл. 4, D11; AAPM TG-142, табл. II, III.`),
     pop('Output factors', ['The last output factor measurement (Output factors sheet) against the baseline table: how many fields are within tolerance (1% from 4×4 cm, 2% below). The next one is due after the policy interval (yearly by default).'], `${MPPG}, Table 4, D11; AAPM TG-142, Tables II, III.`),
   )],
+  ['tps', () => L('Система планирования', 'Planning system'), () => L(
+    pop('Система планирования', ['Последний плановый контроль системы планирования, в которой считается пучок: пересчёт опорных кривых (PDD и профили, сохранённые у системы при вводе в работу) и сравнение с ними — 1 %/1 мм (лист «Плановый контроль» раздела «Система планирования»). Срок следующего — интервал методики (по умолчанию раз в год); после обновления системы (новая версия в карточке) — сразу.'], 'AAPM MPPG 5.b (Geurts et al. 2022), разд. 9, 9.1 (рек. 5); IAEA TECDOC-1583, прил. D, QC Test 8.'),
+    pop('Planning system', ['The last routine QA of the planning system that calculates the beam: recalculation of the reference curves (PDD and profiles stored with the system at commissioning) and comparison with them, 1%/1 mm (Routine QA sheet of the Planning system section). The next one is due after the policy interval (yearly by default); after a system upgrade (a new version in the card), at once.'], 'AAPM MPPG 5.b (Geurts et al. 2022), Sec. 9, 9.1 (rec. 5); IAEA TECDOC-1583, App. D, QC Test 8.'),
+  )],
 ];
 
 const STATE_MARK = { ok: '✓', out: '!', warn: '!', none: '—', na: '' };
@@ -54,7 +58,7 @@ function dueHtml(due) {
   if (!due || due.status === 'none') return '';
   if (due.status === 'overdue') {
     const n = Number.isFinite(due.days) ? -due.days : NaN;
-    return `<small class="bs-due overdue">${esc(Number.isFinite(n) ? L(`срок прошёл ${fmtDate(due.dueDate)} (${n} дн.)`, `overdue since ${fmtDate(due.dueDate)} (${n} d)`) : L('нужно измерить', 'to be measured'))}</small>`;
+    return `<small class="bs-due overdue">${esc(Number.isFinite(n) ? L(`срок прошёл ${fmtDate(due.dueDate)} (${n} дн.)`, `overdue since ${fmtDate(due.dueDate)} (${n} d)`) : due.recalc ? L('пересчитать сейчас', 'recalculate now') : L('нужно измерить', 'to be measured'))}</small>`;
   }
   return `<small class="bs-due ${due.status}">${esc(L(`срок ${fmtDate(due.dueDate)}`, `due ${fmtDate(due.dueDate)}`))}</small>`;
 }
@@ -174,6 +178,7 @@ const POLICY_TEXT = {
   checkDays: () => [L('Проверка выхода, раз в … сут', 'Output check, every … days'), L('Интервал между измерениями выхода (в воде, в пластинах или калибровкой).', 'Interval between output measurements (in water, in plates or a calibration).')],
   scanDays: () => [L('PDD и профили, раз в … сут', 'PDD and profiles, every … days'), L('Интервал между измерениями глубинной дозы и профилей в воде.', 'Interval between depth-dose and profile measurements in water.')],
   ofDays: () => [L('Выходные факторы, раз в … сут', 'Output factors, every … days'), L('Интервал между измерениями выходных факторов.', 'Interval between output factor measurements.')],
+  tpsDays: () => [L('Система планирования: пересчёт опорных планов, раз в … сут', 'Planning system: recalculation of reference plans, every … days'), L('Интервал планового контроля системы планирования (лист «Плановый контроль»); после обновления системы — сразу.', 'Interval of the planning system routine QA (Routine QA sheet); after a system upgrade, at once.')],
   sourceDays: () => [L('Контрольный источник ⁹⁰Sr, раз в … сут', '⁹⁰Sr check source, every … days'), L('Интервал между проверками камеры контрольным источником. Пусто — срок не отслеживается (TRS-398 советует проверять стабильность перед измерениями).', 'Interval between check-source checks of the chamber. Empty: not tracked (TRS-398 advises checking stability before measurements).')],
   checkLimit: () => [L('Порог проверки выхода, %', 'Output check threshold, %'), L('Если последняя проверка выхода отличается от номинала больше этого порога, у пучка — «нужна внеплановая калибровка». MPPG 8.b советует порог ниже уровня действия 2 %: при нём пучок калибруют заново, не дожидаясь выхода за уровень действия.', 'If the last output check differs from nominal by more than this threshold, the beam gets “unscheduled calibration needed”. MPPG 8.b advises a threshold below the 2% action level, at which the beam is recalibrated before the action level is reached.')],
   calLimit: () => [L('Порог калибровки, %', 'Calibration threshold, %'), L('Если при калибровке выход отличается от номинала больше этого порога и не подстроен, его надо вернуть к номиналу.', 'If at calibration the output differs from nominal by more than this threshold and was not adjusted, it must be returned to nominal.')],

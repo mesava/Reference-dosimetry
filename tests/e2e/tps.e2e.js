@@ -49,7 +49,7 @@ test('система планирования: карточка, реестр, 5
   await page.click('.modules a[data-module="tps"]');
   await page.waitForSelector('#tps-root .kv-pages');
   assert.match(await page.title(), /Система планирования — проверка модели/);
-  assert.deepEqual(norm(await page.locator('#tps-root .kv-pages a').allInnerTexts()), ['Системы', 'Реестр тестов', 'Сравнение в точках', 'Кривые из RT Dose', 'IMRT/VMAT']);
+  assert.deepEqual(norm(await page.locator('#tps-root .kv-pages a').allInnerTexts()), ['Системы', 'Реестр тестов', 'Сравнение в точках', 'Кривые из RT Dose', 'IMRT/VMAT', 'Плановый контроль']);
 
   // система Monaco: XVMC по умолчанию, добавить Collapsed Cone, отметить пучки (⁶⁰Co в списке нет)
   await page.click('button[data-tps-act="add"][data-product="monaco"]');
@@ -74,7 +74,7 @@ test('система планирования: карточка, реестр, 5
   await page.click('button[data-tps-go]');
   await page.waitForSelector('table.tps-reg');
   assert.equal(await page.locator('table.tps-reg').count(), 2);
-  assert.match(await page.locator('.tps-counts').innerText(), /всего ячеек: 36/);
+  assert.match(await page.locator('.tps-counts').innerText(), /всего ячеек: 39/);
 
   // 5.1 для 6 МВ: измерение — из калибровки 01.12.2026
   await page.click('button[data-tps-cell="5.1"][data-beam="b6"]');
@@ -268,5 +268,57 @@ test('IMRT/VMAT: камера от предписанной дозы, γ из о
   await page.click('[data-tps-cell="7.3"]');
   await page.waitForSelector('#tps_pname');
   assert.equal(await page.locator('#tps_pname').inputValue(), 'TG-119 голова-шея');
+  assert.deepEqual(errors, []);
+});
+
+test('плановый контроль: опорные кривые СП, пересчёт 1 %/1 мм, запись 9.1, срок в «Состоянии пучков»', async () => {
+  const { page, errors } = await openPage(browser);
+  const j0 = { ...JOURNAL, tpsSystems: [{ id: 't1', product: 'monaco', version: '6.1.4', algorithms: [{ id: 'a1', algo: 'xvmc', grid: '4' }], beams: ['b6'] }] };
+  await seed(page, j0);
+  const files = (f) => [
+    { name: 'QA.dcm', mimeType: 'application/dicom', buffer: Buffer.from(rtPlan()) },
+    { name: 'QA_Dose.dcm', mimeType: 'application/dicom', buffer: Buffer.from(rtDose(f)) },
+  ];
+  // опорных кривых нет — подсказка, где их сохранить
+  await page.goto(`${server.url}/index.html#tps/routine`);
+  await page.waitForSelector('#tps-root .tps-test');
+  assert.match(await page.locator('#tps-root').innerText(), /нет сохранённых кривых СП/);
+  // опорный расчёт при вводе в работу — кривые СП у системы
+  await page.goto(`${server.url}/index.html#tps/curves`);
+  await page.waitForSelector('#tps_rt');
+  await page.fill('#tps_date', '2026-01-15');
+  await page.setInputFiles('#tps_rt', files(1));
+  await page.waitForSelector('table.tps-plan');
+  await page.click('button[data-tps-act="save-tps"]');
+  await page.waitForFunction(() => /Кривые СП сохранены у системы/.test(document.getElementById('tps-status').textContent));
+  // пересчёт на 1,5 % выше — вне 1 %/1 мм
+  await page.goto(`${server.url}/index.html#tps/routine`);
+  await page.waitForSelector('#tps_rrt');
+  assert.match(await page.locator('#tps_rref').innerText(), /версия 6\.1\.4 от 15\.01\.2026 · кривых: 3/);
+  await page.setInputFiles('#tps_rrt', files(1.015));
+  await page.waitForSelector('table.tps-routine');
+  assert.match(await page.locator('#tps-root .tps-result').innerText(), /вне допуска/);
+  // тот же расчёт — 100 %, запись 9.1
+  await page.setInputFiles('#tps_rrt', files(1));
+  await page.waitForFunction(() => /в допуске/.test(document.querySelector('#tps-root .tps-result')?.textContent ?? ''));
+  const rows = norm(await page.locator('table.tps-routine tbody tr').allInnerTexts());
+  assert.equal(rows.length, 3);
+  for (const r of rows) assert.match(r, /100,0 %/);
+  await page.fill('#tps_date', '2026-12-01');
+  await page.selectOption('#tps_rcs', 'same');
+  await page.click('button[data-tps-act="record-routine"]');
+  await page.waitForFunction(() => /Плановый контроль записан/.test(document.getElementById('tps-status').textContent));
+  const j = await journalOf(page);
+  const rec = j.tpsChecks.find((c) => c.test === '9.1');
+  assert.equal(rec.summary.status, 'pass');
+  assert.equal(rec.routine.checksum, 'same');
+  assert.equal(rec.routine.curves.length, 3);
+  assert.ok(!rec.routine.curves.some((c) => c.points), 'кривые в журнал не пишутся');
+  // «Состояние пучков»: связь «Система планирования» со сроком через год
+  await page.goto(`${server.url}/index.html#journal`);
+  await page.waitForSelector('.bs-row[data-link="tps"]', { state: 'attached' });
+  const tpsLink = norm(await page.locator('.bs-row[data-link="tps"]').allTextContents()).join(' | ');
+  assert.match(tpsLink, /совпадает с опорным расчётом/);
+  assert.match(tpsLink, /срок 01\.12\.2027/);
   assert.deepEqual(errors, []);
 });

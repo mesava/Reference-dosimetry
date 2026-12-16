@@ -23,8 +23,8 @@ test('допуски тестов — как в MPPG 5.b: 5.1 и 8.1 0,5 %, 5.3 
   assert.deepEqual(testOf('8.2').regions, { enorm: 3, edta: 3 });
   assert.deepEqual(testOf('8.3').regions, { enorm: 5 });
   assert.deepEqual(testOf('8.4').regions, { local: 7 });
-  assert.equal(testsFor('photon').length, 16);
-  assert.equal(testsFor('electron').length, 4);
+  assert.equal(testsFor('photon').length, 17, '5.1–7.5 и плановый контроль 9.1');
+  assert.equal(testsFor('electron').length, 5, '8.1–8.4 и плановый контроль 9.1');
   // IMRT/VMAT (0.94.0): 7.1 — кривая без числа допуска, 7.2 — 2 % (разд. 7.2, рек. 3), 7.3–7.4 — камера 2 %/3 % от
   // предписанной и γ, 7.5 — сквозная 5 % (табл. 9)
   assert.deepEqual(TESTS.filter((t) => t.id.startsWith('7.')).map((t) => t.mode), ['points', 'points', 'plan', 'plan', 'plan']);
@@ -140,7 +140,7 @@ test('система: алгоритмы, пучки, реестр, неприм
   // XVMC считает и фотоны, и электроны; CC — только фотоны
   assert.deepEqual(registry(j, s.id, xv.id).kinds.map((k) => k.kind), ['photon', 'electron']);
   assert.deepEqual(registry(j, s.id, cc.id).kinds.map((k) => k.kind), ['photon']);
-  assert.equal(registry(j, s.id, cc.id).counts.none, 16);
+  assert.equal(registry(j, s.id, cc.id).counts.none, 17);
   // ошибки ввода
   const base = { tpsId: s.id, algId: xv.id, beamId: 'b6', test: '5.1', date: '2026-12-10', rows: [{ calc: 1.003, meas: 1.001 }] };
   assert.ok(recordTpsCheck(j, { ...base, test: '8.1' }).error, 'тест электронов для фотонов');

@@ -37,8 +37,11 @@ import { checkPairs, checkChart } from './journal-check.js';
 import { beamChart } from './journal-spc.js';
 import { platesPoints } from './plates.js';
 import { IMPORT_SOURCE } from './journal-import.js';
+import { PRODUCTS } from './tps-data.js';
 
 const MPPG = 'AAPM MPPG 8.b (Krauss et al. 2023)';
+const MPPG5B = 'AAPM MPPG 5.b (Geurts et al. 2022)';
+const TECDOC1583 = 'IAEA TECDOC-1583';
 const TRS = 'IAEA TRS-398 Rev.1';
 
 // ---------------------------------------------------------------- методика отделения
@@ -48,6 +51,7 @@ export const POLICY_DEFAULTS = {
   checkDays: 31, // D1 ежемесячно: проверка выхода
   scanDays: 365, // D2–D4 ежегодно: PDD (R50) и профили в воде
   ofDays: 365, // D11 ежегодно; TG-142 — выходные факторы ежегодно
+  tpsDays: 365, // плановый контроль системы планирования: ежегодно и после обновления (MPPG 5.b, разд. 9; TECDOC-1583, табл. D.1)
   sourceDays: NaN, // ⁹⁰Sr — по методике отделения (TRS-398 Rev.1, разд. 4.4.2: «прежде чем проводить измерения»); пусто — не отслеживается
   checkLimit: 2, // D1 ежемесячно: 2 % от базы
   calLimit: 1, // D1 ежегодно: 1 % от номинала
@@ -59,11 +63,12 @@ export const POLICY_REFS = {
   checkDays: `${MPPG}, табл. 4, D1 (Monthly); AAPM TG-142, табл. II`,
   scanDays: `${MPPG}, табл. 4, D2–D4 (Annually)`,
   ofDays: `${MPPG}, табл. 4, D11; AAPM TG-142, табл. II (Annual)`,
+  tpsDays: `${MPPG5B}, разд. 9; ${TECDOC1583}, прил. D, табл. D.1 (QC Test 8)`,
   sourceDays: `${TRS}, разд. 4.4.2`,
   checkLimit: `${MPPG}, табл. 4, D1 (Monthly: 2 %); разд. 9.2.2`,
   calLimit: `${MPPG}, табл. 4, D1 (Annually: 1 %); разд. 9.2.2`,
 };
-const LIMITS = { calDays: [1, 3650], checkDays: [1, 3650], scanDays: [1, 3650], ofDays: [1, 3650], sourceDays: [1, 3650], checkLimit: [0.1, 10], calLimit: [0.1, 10] };
+const LIMITS = { calDays: [1, 3650], checkDays: [1, 3650], scanDays: [1, 3650], ofDays: [1, 3650], tpsDays: [1, 3650], sourceDays: [1, 3650], checkLimit: [0.1, 10], calLimit: [0.1, 10] };
 
 /** Методика отделения: числа (пусто или неверно — по умолчанию). */
 export function policyOf(j) {
@@ -330,6 +335,31 @@ export function beamStatus(j, machineId, beamId, { today = localToday(), tolKey 
     }
   }
 
+  // система планирования (с 0.95.0): последний плановый контроль (пересчёт опорных кривых, тест 9.1 MPPG 5.b) и срок;
+  // версия системы в карточке изменилась после него — пересчитать (разд. 9: «following TPS system upgrades»)
+  {
+    const systems = (j.tpsSystems ?? []).filter((t) => !isRetired(t) && (t.beams ?? []).includes(beamId));
+    if (!systems.length) links.tps = { state: 'na', date: '', text: '' };
+    else {
+      const checks = (j.tpsChecks ?? []).filter((c) => c.test === '9.1' && c.beamId === beamId && c.routine && systems.some((t) => t.id === c.tpsId));
+      const last = checks.sort((a, b) => String(a.date).localeCompare(String(b.date))).at(-1) ?? null;
+      const name = (t) => `${t.name || PRODUCTS[t.product]?.name || L('СП', 'TPS')}${t.version ? ` ${t.version}` : ''}`;
+      const hasRef = systems.some((t) => (t.curves ?? []).some((c) => c.beamId === beamId));
+      if (!last) links.tps = { state: 'none', date: '', text: hasRef ? L(`${systems.map(name).join(', ')}: опорные кривые есть, пересчётов нет`, `${systems.map(name).join(', ')}: reference curves stored, no recalculations`) : L(`${systems.map(name).join(', ')}: опорных кривых нет`, `${systems.map(name).join(', ')}: no reference curves`) };
+      else {
+        const t = systems.find((x) => x.id === last.tpsId);
+        const changed = t && String(t.version ?? '') !== String(last.routine.cur?.version ?? last.routine.ref?.version ?? '');
+        const st = last.verdict === 'accept' ? 'pass' : last.verdict === 'reject' ? 'out' : last.summary?.status;
+        links.tps = {
+          state: st === 'out' ? 'out' : changed ? 'warn' : 'ok',
+          date: last.date,
+          text: [`${name(t ?? systems[0])}: ${st === 'out' ? L('расхождение с опорным расчётом', 'differs from the reference calculation') : L('совпадает с опорным расчётом (1 %/1 мм)', 'agrees with the reference calculation (1%/1 mm)')}`, changed ? L('версия в карточке изменилась — пересчитайте опорные планы', 'the version in the card changed: recalculate the reference plans') : ''].filter(Boolean).join('; '),
+          due: changed ? { dueDate: last.date, status: 'overdue', days: NaN, recalc: true } : dueOf(last.date, pol.tpsDays, today),
+        };
+      }
+    }
+  }
+
   // дозиметр: камера последнего измерения выхода в воде, свидетельство, ⁹⁰Sr, вторая камера — случай 4
   {
     const lastRec = recs.filter((r) => !r.imported && r.b.chamberId).at(-1);
@@ -413,7 +443,7 @@ export function otherKindsStatus(j, machineId, kind, opts = {}) {
 }
 
 /** Звенья, у которых есть срок. */
-export const DUE_LINKS = ['dosimeter', 'cal', 'check', 'scan', 'of'];
+export const DUE_LINKS = ['dosimeter', 'cal', 'check', 'scan', 'of', 'tps'];
 
 /**
  * Итог по журналу для «Начала»: пучки, которым нужна внеплановая калибровка, и звенья с прошедшим или подходящим

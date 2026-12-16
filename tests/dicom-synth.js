@@ -33,7 +33,8 @@ export const profModel = (x) => 1 / (1 + Math.exp((Math.abs(x) - 50) / 2.5)) + 0
 const D0 = 1 / (pddModel(100) * profModel(0) ** 2);
 export const doseModel = (x, y, z) => D0 * pddModel(y) * profModel(x) * profModel(z);
 
-export function rtDose() {
+/** Синтетический RT Dose; factor — масштаб дозы (пересчёт «другой версией» для планового контроля). */
+export function rtDose(factor = 1) {
   const xs = [];
   const ys = [];
   const zs = [];
@@ -44,7 +45,7 @@ export function rtDose() {
   const pix = new Uint8Array(xs.length * ys.length * zs.length * 4);
   const dv = new DataView(pix.buffer);
   let i = 0;
-  for (const z of zs) for (const y of ys) for (const x of xs) dv.setUint32(4 * i++, Math.round(doseModel(x, y, z) / scale), true);
+  for (const z of zs) for (const y of ys) for (const x of xs) dv.setUint32(4 * i++, Math.round((factor * doseModel(x, y, z)) / scale), true);
   return new Uint8Array(encode([
     ['00080016', 'UI', '1.2.840.10008.5.1.4.1.1.481.2'],
     ['00080060', 'CS', 'RTDOSE'],

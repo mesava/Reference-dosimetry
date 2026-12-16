@@ -12,6 +12,7 @@ import {
 } from '../core/tps.js';
 import { CURVE_TESTS, isCurveTest, tpsFileCurves, saveTpsCurve, removeTpsCurve, tpsCurvesOf, unpackGy, readDicomFile, doseInfo, planBeams, pairCheck, tpsCurve, dosePerMu, depthOfMax, compareTpsCurve, recordTpsCurveCheck, SKIP_REASONS, TAIL_MM, algorithmNameWarning, systemWarnings, calcConflict, curveBaseNotes } from '../core/tps-curves.js';
 import { parseMeasurement } from '../core/bd-import.js';
+import { curveSets, compareSets, recordTpsRoutine, curveKeyOf } from '../core/tps-routine.js';
 import { TECHNIQUES, gammaRow, comparePlan, recordTpsPlanCheck, plansDone, gammaSetup, ratioNote } from '../core/tps-plan.js';
 import { pddCurves, curveLabel, depthBasesOf, pddKeyText, parsePddKey, unpackCurve } from '../core/depth-dose.js';
 import { profileCurves, profileBasesOf, parseProfileKey, profileAxisText } from '../core/scan-profile.js';
@@ -25,9 +26,9 @@ import { fmtDate } from './journal-common.js';
 import { tpsTip } from './tps-tips.js';
 
 const KEY = 'reference-dosimetry.tps';
-const SHEETS = ['systems', 'registry', 'points', 'curves', 'plans'];
+const SHEETS = ['systems', 'registry', 'points', 'curves', 'plans', 'routine'];
 const emptyRow = () => ({ label: '', region: '', calc: '', meas: '' });
-const DRAFT = { tpsId: '', algId: '', beamId: '', test: '5.1', date: '', staff: '', notes: '', conditions: '', norm: '', tol: {}, rows: [emptyRow(), emptyRow(), emptyRow()], verdict: '', naReason: '', stash: {}, cMeas: '', cNormMode: '', cNormAt: '', cHigh: 'high1', cMuDepth: '', cCalcSrc: 'rt', cCalc: '', cSaveDepth: '', pName: '', pTech: 'vmat', pDevice: '', gamma: [], gDose: '3', gDta: '2', gLocal: '', gThr: '10', gNorm: 'ref', gFrame: 'iso', gShift: ['', '', ''] };
+const DRAFT = { tpsId: '', algId: '', beamId: '', test: '5.1', date: '', staff: '', notes: '', conditions: '', norm: '', tol: {}, rows: [emptyRow(), emptyRow(), emptyRow()], verdict: '', naReason: '', stash: {}, cMeas: '', cNormMode: '', cNormAt: '', cHigh: 'high1', cMuDepth: '', cCalcSrc: 'rt', cCalc: '', cSaveDepth: '', pName: '', pTech: 'vmat', pDevice: '', gamma: [], gDose: '3', gDta: '2', gLocal: '', gThr: '10', gNorm: 'ref', gFrame: 'iso', gShift: ['', '', ''], rRef: '', rSrc: 'rt', rCur: '', rChecksum: '' };
 let draft = structuredClone(DRAFT);
 let sheet = 'systems';
 let statusEl = null;
@@ -76,7 +77,7 @@ const chip = (st) => {
 };
 
 /** Текущий выбор: система, алгоритм, пучок, тест (недоступные заменяются первыми подходящими). */
-function current(j, { curves = false, plans = false, points = false } = {}) {
+function current(j, { curves = false, plans = false, points = false, routine = false } = {}) {
   const systems = j.tpsSystems ?? [];
   const tps = systems.find((s) => s.id === draft.tpsId) ?? systems.find((s) => !isRetired(s)) ?? systems[0] ?? null;
   const algs = tps?.algorithms ?? [];
@@ -85,7 +86,7 @@ function current(j, { curves = false, plans = false, points = false } = {}) {
   const beams = tps ? tpsBeams(j, tps).filter((b) => kinds.includes(b.kind)) : [];
   const beam = beams.find((b) => b.beam.id === draft.beamId) ?? beams[0] ?? null;
   // листы показывают свои тесты: кривые, планы IMRT/VMAT (7.3–7.5) или остальные — в точках
-  const tests = beam ? testsFor(beam.kind).filter((t) => (curves ? isCurveTest(t.id) : plans ? t.mode === 'plan' : points ? t.mode !== 'plan' : true)) : [];
+  const tests = beam ? testsFor(beam.kind).filter((t) => (curves ? isCurveTest(t.id) : plans ? t.mode === 'plan' : routine ? t.mode === 'routine' : points ? t.mode !== 'plan' && t.mode !== 'routine' : true)) : [];
   const test = tests.find((t) => t.id === draft.test) ?? tests[0] ?? null;
   draft.tpsId = tps?.id ?? '';
   draft.algId = alg?.id ?? '';
@@ -101,6 +102,7 @@ function sheetsNav() {
     ['points', 'tps/points', L('Сравнение в точках', 'Point comparison')],
     ['curves', 'tps/curves', L('Кривые из RT Dose', 'Curves from RT Dose')],
     ['plans', 'tps/plans', 'IMRT/VMAT'],
+    ['routine', 'tps/routine', L('Плановый контроль', 'Routine QA')],
   ];
   return `<nav class="kv-pages" aria-label="${esc(L('Листы раздела', 'Section sheets'))}">${items.map(([k, to, t]) => `<a href="#${to}" data-goto="${to}" data-state="none"${k === sheet ? ' aria-current="page"' : ''}>${esc(t)}</a>`).join('')}</nav>`;
 }
@@ -203,6 +205,7 @@ function needSystemHtml(j, c) {
 
 function tolSummary(t) {
   if (t.mode === 'judge') return L('оценка физика', 'physicist judgement');
+  if (t.mode === 'routine') return L('1 %/1 мм к опорному расчёту', '1%/1 mm to the reference calculation');
   if (t.mode === 'plan') return `${Object.entries(t.regions).map(([r, v]) => tolText(v, r)).join(' / ')}${t.gamma ? ` · γ 3 %/2 ${L('мм', 'mm')} > 95 %` : ''}`;
   return Object.entries(t.regions).map(([r, v]) => (fin(v) ? tolText(v, r) : L('без числа', 'no figure'))).join(' / ');
 }
@@ -1067,12 +1070,175 @@ function recordPlan() {
   status(L(`Проверка ${res.record.test} плана «${res.record.plan.name}» записана (${fmtDate(res.record.date)}): ${STATUS_CHIP[st]()[1]}.`, `Check ${res.record.test} of the plan “${res.record.plan.name}” recorded (${fmtDate(res.record.date)}): ${STATUS_CHIP[st]()[1]}.`) + (res.replaced ? L(' Запись этого плана за этот день заменена.', ' The record of this plan for this day was replaced.') : '') + saved());
 }
 
+// ------------------------------------------------------------ лист «Плановый контроль» (тест 9.1, с 0.95.0)
+// Опорный расчёт — кривые СП, сохранённые у системы; новый — RT Dose того же плана или другой сохранённый набор.
+let rr = { plan: null, dose: null, planFile: '', doseFile: '' };
+
+/** Новый расчёт для набора опорных кривых: из RT Dose (по их линиям) или другой набор. { cur, beam, error } */
+function routineCur(j, c, ref) {
+  if (draft.rSrc === 'stored') {
+    const set = curveSets(j, c.tps.id, c.alg.id, c.beam.beam.id).find((x) => x.id === draft.rCur);
+    if (!set) return { cur: null };
+    return { cur: set.curves.map((x) => ({ key: x.key, points: unpackGy(x.curve), mu: x.mu, fractions: x.fractions })), set };
+  }
+  if (!rr.plan || !rr.dose) return { cur: null };
+  const beam = planBeams(rr.plan)[0];
+  if (!beam) return { cur: null, error: L('В RT Plan нет пучков.', 'The RT Plan has no beams.') };
+  if (beam.geomError) return { cur: null, error: beam.geomError };
+  const cur = [];
+  for (const r of ref?.curves ?? []) {
+    const cv = tpsCurve(rr.dose, beam, rr.plan.patientPosition, { axis: r.axis, depthMm: r.depthMm ?? 100 });
+    if (cv.error) continue;
+    cur.push({ key: curveKeyOf(r.axis, r.depthMm, { fieldCm: beam.fieldCm, ssdCm: beam.ssdCm }), axis: r.axis, depthMm: r.depthMm, points: cv.points, mu: beam.mu, fractions: rr.plan.fractions });
+  }
+  return { cur, beam };
+}
+
+function routineShownHtml(j, c) {
+  const x = (j.tpsChecks ?? []).find((k) => k.id === shownCheck && k.routine);
+  if (!x) return '';
+  const g = x.routine;
+  const rows = (g.curves ?? []).map((r) => `<tr><td>${esc(r.key)}</td><td class="v">${esc(fin(r.n) ? String(r.n) : '—')}</td><td class="v">${esc(fin(r.passPct) ? `${fmt(r.passPct, 1)} %` : r.missing ? L('нет в новом', 'not in new') : r.error ?? '—')}</td><td class="v">${esc(fin(r.maxDosePct) ? `${fmtSigned(Math.round(r.maxDosePct * 100) / 100 || 0, 2)} %` : '—')}</td></tr>`).join('');
+  return `<section class="start-card plates-card tps-shown"><h2>${esc(L(`Записанный плановый контроль от ${fmtDate(x.date)}`, `Recorded routine QA of ${fmtDate(x.date)}`))} ${chip(checkStatus(x))}</h2>
+    <p class="sub-hint">${esc(L(`Опорный расчёт: версия ${g.ref?.version || '—'} от ${fmtDate(g.ref?.date)}; новый: ${g.cur?.kind === 'stored' ? `сохранённый, версия ${g.cur?.version || '—'} от ${fmtDate(g.cur?.date)}` : `RT Dose${g.cur?.software ? `, программа ${g.cur.software}` : ''}`}; контрольные суммы: ${g.checksum === 'same' ? 'совпадают' : g.checksum === 'changed' ? 'изменились' : 'не проверялись'}.`, `Reference: version ${g.ref?.version || '—'} of ${fmtDate(g.ref?.date)}; new: ${g.cur?.kind === 'stored' ? `stored, version ${g.cur?.version || '—'} of ${fmtDate(g.cur?.date)}` : `RT Dose${g.cur?.software ? `, software ${g.cur.software}` : ''}`}; checksums: ${g.checksum === 'same' ? 'unchanged' : g.checksum === 'changed' ? 'changed' : 'not checked'}.`))}</p>
+    ${rows ? `<div class="table-wrap"><table class="factors"><thead><tr><th>${esc(L('Кривая', 'Curve'))}</th><th class="v"><span class="nocase">n</span></th><th class="v"><span class="nocase">γ ≤ 1</span></th><th class="v">${esc(L('Наиб. ΔD', 'Max ΔD'))}</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
+    ${x.notes ? `<p>${esc(x.notes)}</p>` : ''}
+    <div class="actions"><button type="button" data-tps-act="shown-close">${esc(L('Закрыть', 'Close'))}</button></div></section>`;
+}
+
+function routineHtml(j) {
+  const c = current(j, { routine: true });
+  const need = needSystemHtml(j, c);
+  const sel = `<section class="start-card plates-card"><h2><span class="step-no">1</span> ${esc(L('Что проверяется', 'What is checked'))}</h2><div class="grid">${selectorHtml(c, { withBeam: true })}</div>`;
+  if (need || !c.test) return `${introHtml()}<div class="sc-layout">${sel}</section>${need}</div>`;
+  const t = c.test;
+  const sets = curveSets(j, c.tps.id, c.alg.id, c.beam.beam.id);
+  const ref = sets.find((x) => x.id === draft.rRef) ?? sets.find((x) => x.id !== draft.rCur) ?? sets[0] ?? null;
+  if (ref) draft.rRef = ref.id;
+  const setText = (x) => L(`версия ${x.version || '—'} от ${fmtDate(x.date)} · кривых: ${x.curves.length}`, `version ${x.version || '—'} of ${fmtDate(x.date)} · curves: ${x.curves.length}`);
+  const head = `${sel}
+    <p class="tps-test"><b>${esc(t.id)}</b> ${esc(t.title())}. <span${tpsTip('routine')}>${esc(L('Допуск', 'Tolerance'))}</span>: ${esc(L('1 %/1 мм к опорному расчёту (доза — на МЕ, % от максимума опорной кривой)', '1%/1 mm to the reference calculation (dose per MU, % of the reference curve maximum)'))}. <small class="src">${esc(t.ref())}</small></p>
+    <div class="grid">
+      <div class="field"><label for="tps_date">${esc(L('Дата проверки', 'Check date'))}</label><input type="date" id="tps_date" data-d="date" value="${esc(draft.date || today())}"></div>
+      <div class="field span-2"><label for="tps_staff">${esc(L('Сотрудники', 'Staff'))}</label><div class="combo" data-list="staff"><input type="text" id="tps_staff" data-d="staff" value="${esc(draft.staff)}"></div></div>
+    </div></section>`;
+  const refCard = `<section class="start-card plates-card"><h2><span class="step-no">2</span> ${esc(L('Опорный расчёт', 'Reference calculation'))}</h2>
+    ${sets.length
+      ? `<div class="grid"><div class="field span-2"><label for="tps_rref">${esc(L('Кривые СП, сохранённые у системы', 'TPS curves stored with the system'))}</label><select id="tps_rref" data-c="rRef">${sets.map((x) => opt(x.id, setText(x), ref?.id)).join('')}</select></div></div>
+        <p class="sub-hint">${esc(ref.curves.map((x) => tpsKeyText(x)).join('; '))}</p>`
+      : `<p class="start-when">${esc(L('У этого алгоритма и пучка нет сохранённых кривых СП. При вводе в работу сохраните расчёт опорного плана на листе «Кривые из RT Dose» (кнопка «Сохранить кривые СП»): он и станет опорным.', 'This algorithm and beam have no stored TPS curves. At commissioning, save the reference plan calculation on the Curves from RT Dose sheet (the Save TPS curves button): it becomes the reference.'))}</p><div class="actions"><a href="#tps/curves" data-goto="tps/curves">${esc(L('Кривые из RT Dose', 'Curves from RT Dose'))} →</a></div>`}</section>`;
+  if (!ref) return `${introHtml()}<div class="sc-layout">${head}${refCard}${routineShownHtml(j, c)}${checksHtml(j, c, 3)}</div>`;
+  const others = sets.filter((x) => x.id !== ref.id);
+  const { cur, beam, error } = routineCur(j, c, ref);
+  const res = cur ? compareSets(ref.curves, cur) : null;
+  const src = rr.dose?.model || rr.dose?.software ? rr.dose : rr.plan;
+  const warns = draft.rSrc === 'rt' && rr.dose ? [...systemWarnings(c.tps, src), ...(cur && !res?.n ? [L('Поле или РИП плана не совпадают с опорными кривыми: пересчитайте тот же опорный план.', 'The plan field or SSD differ from the reference curves: recalculate the same reference plan.')] : [])] : [];
+  const curCard = `<section class="start-card plates-card"><h2><span class="step-no">3</span> ${esc(L('Новый расчёт', 'New calculation'))}</h2>
+    <div class="grid"><div class="field span-2"><label for="tps_rsrc">${esc(L('Откуда', 'Source'))}</label><select id="tps_rsrc" data-c="rSrc">${opt('rt', L('пересчёт опорного плана: RT Plan и RT Dose', 'recalculated reference plan: RT Plan and RT Dose'), draft.rSrc)}${others.length ? opt('stored', L('другой сохранённый набор кривых', 'another stored curve set'), draft.rSrc) : ''}</select></div>
+    ${draft.rSrc === 'stored' && others.length ? `<div class="field span-2"><label for="tps_rcur">${esc(L('Набор', 'Set'))}</label><select id="tps_rcur" data-c="rCur">${opt('', L('— выберите —', '— choose —'), draft.rCur)}${others.map((x) => opt(x.id, setText(x), draft.rCur)).join('')}</select></div>` : `<div class="field span-2"><label for="tps_rrt">${esc(L('Файлы RT Plan и RT Dose (.dcm)', 'RT Plan and RT Dose files (.dcm)'))}</label><input type="file" id="tps_rrt" data-tps-file="r-rt" accept=".dcm,application/dicom" multiple></div>`}</div>
+    ${draft.rSrc === 'rt' ? `<p class="tps-files"><small>${esc([rr.planFile ? `RT Plan: ${rr.planFile}` : L('RT Plan не загружен', 'RT Plan not loaded'), rr.doseFile ? `RT Dose: ${rr.doseFile}` : L('RT Dose не загружен', 'RT Dose not loaded'), beam ? `${fmt(beam.energy, 0)} ${beam.kind === 'electron' ? L('МэВ', 'MeV') : L('МВ', 'MV')}, ${fieldText(beam.fieldCm)}, ${L('РИП', 'SSD')} ${fmt(beam.ssdCm, 1)} ${L('см', 'cm')}, ${fmt(beam.mu, 1)} ${L('МЕ', 'MU')}` : '', src?.software ? `${L('программа', 'software')} ${src.software}` : ''].filter(Boolean).join(' · '))}</small></p>` : ''}
+    ${error ? `<p class="jlink-st error">${esc(error)}</p>` : ''}${warns.map((w) => `<p class="jlink-st warn">${esc(w)}</p>`).join('')}
+    <p class="sub-hint">${esc(L('Пересчитайте в системе тот же опорный план (тот же фантом, поле, РИП, МЕ — или другие МЕ: сравнение идёт в дозе на МЕ) и выгрузите RT Plan и RT Dose. Лучше пройти весь путь заново, включая передачу изображений (TECDOC-1583, QC Test 8).', 'Recalculate the same reference plan in the system (the same phantom, field, SSD, MU, or other MU: the comparison is in dose per MU) and export RT Plan and RT Dose. Preferably repeat the whole path, including the image transfer (TECDOC-1583, QC Test 8).'))}</p></section>`;
+  const rows = (res?.rows ?? []).map((r) => {
+    const label = tpsKeyText({ axis: r.axis, key: r.key });
+    if (r.missing) return `<tr><td>${esc(label)}</td><td class="v" colspan="3">${esc(L('нет в новом расчёте', 'not in the new calculation'))}</td><td></td></tr>`;
+    if (r.error) return `<tr><td>${esc(label)}</td><td class="v" colspan="3">${esc(r.error)}</td><td></td></tr>`;
+    return `<tr><td>${esc(label)}</td><td class="v">${r.n}</td><td class="v">${esc(fmt(r.passPct, 1))} %</td><td class="v">${esc(fmtSigned(Math.round(r.maxDosePct * 100) / 100 || 0, 2))} %</td><td>${chip(r.status)}</td></tr>`;
+  }).join('');
+  const resCard = res ? `<section class="start-card plates-card"><h2><span class="step-no">4</span> ${esc(L('Сравнение с опорным', 'Comparison with the reference'))}</h2>
+    ${rows ? `<div class="table-wrap"><table class="factors tps-routine"><thead><tr><th>${esc(L('Кривая', 'Curve'))}</th><th class="v"><span class="nocase">n</span></th><th class="v">${esc(L('Прошло', 'Passed'))} <span class="nocase">γ ≤ 1</span></th><th class="v">${esc(L('Наиб. ΔD (на МЕ)', 'Max ΔD (per MU)'))}</th><th>${esc(L('Итог', 'Result'))}</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
+    <p class="tps-result">${esc(L('Итог', 'Result'))}: ${chip(res.status)}${res.status === 'out' ? ` <small>${esc(L('Больше 1 %/1 мм — найдите причину; может понадобиться частичный или полный повторный ввод в работу (MPPG 5.b, разд. 9.1, рек. 5). Если систему обновили намеренно, новый расчёт после проверки моделей становится опорным (TECDOC-1583, QC Test 8).', 'Beyond 1%/1 mm: find the cause; partial or full recommissioning may be needed (MPPG 5.b, Sec. 9.1, rec. 5). If the system was upgraded on purpose, after the model validation the new calculation becomes the reference (TECDOC-1583, QC Test 8).'))}</small>` : ''}</p>
+    ${draft.rSrc === 'rt' && cur?.length ? `<div class="actions"><button type="button" data-tps-act="r-save">${esc(L('Сохранить новый расчёт как кривые СП (новая опорная)', 'Save the new calculation as TPS curves (new reference)'))}</button></div>` : ''}</section>` : '';
+  const verdict = `<section class="start-card plates-card"><h2><span class="step-no">5</span> <span${tpsTip('verdict')}>${esc(L('Итог и запись в журнал', 'Result and journal record'))}</span></h2>
+    <div class="grid">
+      <div class="field span-2"><label for="tps_rcs"><span${tpsTip('checksum')}>${esc(L('Контрольные суммы файлов системы', 'System file checksums'))}</span></label><select id="tps_rcs" data-c="rChecksum">${opt('', L('не проверялись', 'not checked'), draft.rChecksum)}${opt('same', L('совпадают с прежними', 'unchanged'), draft.rChecksum)}${opt('changed', L('изменились', 'changed'), draft.rChecksum)}</select></div>
+      <div class="field span-2"><label for="tps_verdict">${esc(L('Решение физика', 'Physicist decision'))}</label><select id="tps_verdict" data-d="verdict">${opt('', L('по допуску (автоматически)', 'by tolerance (automatic)'), draft.verdict)}${opt('accept', L('принято', 'accepted'), draft.verdict)}${opt('reject', L('не принято', 'not accepted'), draft.verdict)}</select></div>
+      <div class="field span-2"><label for="tps_notes">${esc(L('Примечание, основание решения', 'Notes, reason for the decision'))}</label><input type="text" id="tps_notes" data-d="notes" value="${esc(draft.notes)}"></div>
+    </div>
+    <div class="actions"><button type="button" class="primary" data-tps-act="record-routine"${res?.n ? '' : ' disabled'}>${esc(L('Записать в журнал', 'Record to the journal'))}</button></div></section>`;
+  return `${introHtml()}<div class="sc-layout">${head}${routineShownHtml(j, c)}${refCard}${curCard}${resCard}${verdict}${checksHtml(j, c, 6)}</div>`;
+}
+
+function readRoutineFiles(files) {
+  const list = [...(files ?? [])];
+  if (!list.length) return;
+  Promise.all(list.map((f) => f.arrayBuffer().then((b) => ({ name: f.name, r: readDicomFile(new Uint8Array(b)) }))))
+    .then((all) => {
+      const errs = [];
+      for (const { name, r } of all) {
+        if (r.error) errs.push(`${name}: ${r.error}`);
+        else if (r.type === 'plan') Object.assign(rr, { plan: r.plan, planFile: name });
+        else Object.assign(rr, { dose: r.dose, doseFile: name });
+      }
+      render();
+      status(errs.length ? errs.join(' ') : L('Файлы прочитаны.', 'The files have been read.'));
+    })
+    .catch((e) => status(L(`Не удалось прочитать файл: ${e.message}`, `Could not read the file: ${e.message}`)));
+}
+
+function routineInput(j, c) {
+  const sets = curveSets(j, c.tps.id, c.alg.id, c.beam.beam.id);
+  const ref = sets.find((x) => x.id === draft.rRef);
+  if (!ref) return { error: L('Выберите опорный расчёт.', 'Select the reference calculation.') };
+  const { cur, set, error } = routineCur(j, c, ref);
+  if (error) return { error };
+  if (!cur) return { error: L('Загрузите новый расчёт.', 'Load the new calculation.') };
+  const src = rr.dose?.model || rr.dose?.software ? rr.dose : rr.plan;
+  return {
+    ref,
+    cur,
+    input: {
+      tpsId: c.tps.id, algId: c.alg.id, beamId: c.beam.beam.id, date: draft.date || today(), staff: draft.staff, notes: draft.notes, verdict: draft.verdict, checksum: draft.rChecksum,
+      ref: { version: ref.version, date: ref.date },
+      cur: set ? { kind: 'stored', version: set.version, date: set.date } : { kind: 'rtdose', version: c.tps.version ?? '', software: src?.software ?? '' },
+      result: compareSets(ref.curves, cur),
+    },
+  };
+}
+
+function recordRoutine() {
+  const j = getJournal();
+  const c = current(j, { routine: true });
+  if (!c.test) return;
+  const r = routineInput(j, c);
+  if (r.error) return status(r.error);
+  const dry = recordTpsRoutine(structuredClone(j), r.input);
+  if (dry.error) return status(dry.error);
+  let res = null;
+  updateJournal((jj) => {
+    res = recordTpsRoutine(jj, r.input);
+    return jj;
+  }, 'tps');
+  const st = checkStatus(res.record);
+  status(L(`Плановый контроль записан (${fmtDate(res.record.date)}): ${STATUS_CHIP[st]()[1]}.`, `Routine QA recorded (${fmtDate(res.record.date)}): ${STATUS_CHIP[st]()[1]}.`) + (res.replaced ? L(' Запись за этот день заменена.', ' The record of this day was replaced.') : '') + saved());
+}
+
+/** Новый расчёт из RT Dose — кривыми СП у системы (с версией из карточки): после обновления он становится опорным. */
+function saveRoutineAsRef() {
+  const j = getJournal();
+  const c = current(j, { routine: true });
+  const r = routineInput(j, c);
+  if (r.error || r.input.cur.kind !== 'rtdose') return status(r.error || '');
+  const beam = planBeams(rr.plan)[0];
+  const inputs = r.cur.map((x) => ({ tpsId: c.tps.id, algId: c.alg.id, beamId: c.beam.beam.id, axis: x.axis, depthMm: x.depthMm, points: x.points, plan: { energy: beam.energy, fieldCm: beam.fieldCm, ssdCm: beam.ssdCm, mu: beam.mu, fractions: rr.plan.fractions }, calcId: rr.dose.uid ?? '', software: r.input.cur.software, date: draft.date || today(), staff: draft.staff }));
+  const dry = structuredClone(j);
+  for (const inp of inputs) {
+    const x = saveTpsCurve(dry, inp);
+    if (x.error) return status(x.error);
+  }
+  updateJournal((jj) => {
+    for (const inp of inputs) saveTpsCurve(jj, inp);
+    return jj;
+  }, 'tps');
+  status(L(`Новый расчёт сохранён кривыми СП (версия ${c.tps.version || '—'}): его можно выбрать опорным.`, `The new calculation is stored as TPS curves (version ${c.tps.version || '—'}): it can be selected as the reference.`) + saved());
+}
+
 // ------------------------------------------------------------ отрисовка
 function render() {
   const root = $('#tps-root');
   if (!root) return;
   const j = getJournal();
-  const body = !tpsCandidateBeams(j).length && !(j.tpsSystems ?? []).length ? noBeamsHtml() : sheet === 'registry' ? registryHtml(j) : sheet === 'points' ? pointsHtml(j) : sheet === 'curves' ? curvesHtml(j) : sheet === 'plans' ? plansHtml(j) : systemsHtml(j);
+  const body = !tpsCandidateBeams(j).length && !(j.tpsSystems ?? []).length ? noBeamsHtml() : sheet === 'registry' ? registryHtml(j) : sheet === 'points' ? pointsHtml(j) : sheet === 'curves' ? curvesHtml(j) : sheet === 'plans' ? plansHtml(j) : sheet === 'routine' ? routineHtml(j) : systemsHtml(j);
   root.innerHTML = `${sheetsNav()}${body}`;
   drawCurves();
   persist();
@@ -1164,6 +1330,16 @@ function openCheck(id) {
     if (sheet === 'curves') render();
     else go('tps/curves');
     status(L(`Открыта проверка ${x.test} по кривой от ${fmtDate(x.date)}.`, `Curve check ${x.test} of ${fmtDate(x.date)} opened.`));
+    window.scrollTo({ top: 0 });
+    return;
+  }
+  // плановый контроль — на листе «Плановый контроль»: итог по кривым
+  if (x.routine) {
+    draft = { ...draft, tpsId: x.tpsId, algId: x.algId, beamId: x.beamId, test: x.test };
+    shownCheck = x.id;
+    persist();
+    if (sheet === 'routine') render();
+    else go('tps/routine');
     window.scrollTo({ top: 0 });
     return;
   }
@@ -1298,6 +1474,10 @@ export function initTps() {
       readRtFiles(t.files);
       return;
     }
+    if (t.dataset.tpsFile === 'r-rt') {
+      readRoutineFiles(t.files);
+      return;
+    }
     if (t.dataset.tpsFile === 'g-calc' || t.dataset.tpsFile === 'g-meas') {
       readGammaFiles(t.files, t.dataset.tpsFile);
       return;
@@ -1328,7 +1508,7 @@ export function initTps() {
     if (t.dataset.sel) {
       stash();
       draft[t.dataset.sel] = t.value;
-      current(getJournal(), { curves: sheet === 'curves', plans: sheet === 'plans', points: sheet === 'points' });
+      current(getJournal(), { curves: sheet === 'curves', plans: sheet === 'plans', points: sheet === 'points', routine: sheet === 'routine' });
       unstash();
       persist();
       render();
@@ -1367,6 +1547,11 @@ export function initTps() {
       const last = list[list.length - 1];
       if (last?.curve || last?.plan) return openCheck(last.id);
       if (testOf(draft.test)?.mode === 'plan') return go('tps/plans');
+      if (testOf(draft.test)?.mode === 'routine') {
+        if (last) shownCheck = last.id;
+        persist();
+        return go('tps/routine');
+      }
       go('tps/points');
       if (last) openCheck(last.id);
       return;
@@ -1480,6 +1665,8 @@ export function initTps() {
       status(L(`Измерение — из калибровки ${fmtDate(cal.date)}. Введите расчёт СП (сГр/МЕ).`, `Measurement from the calibration of ${fmtDate(cal.date)}. Enter the TPS calculation (cGy/MU).`));
     } else if (a === 'record') record();
     else if (a === 'record-plan') recordPlan();
+    else if (a === 'record-routine') recordRoutine();
+    else if (a === 'r-save') saveRoutineAsRef();
     else if (a === 'g-add') {
       draft.gamma = [...gammaRows(), gammaRows().length ? { dose: '2', dta: '2', local: true, threshold: '10', pass: '', source: 'report' } : { dose: '3', dta: '2', local: false, threshold: '10', pass: '', source: 'report' }];
       persist();
