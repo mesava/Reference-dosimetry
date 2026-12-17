@@ -198,7 +198,10 @@ function applyVisibility(data, r) {
   // подсказка к измерению R50 для выбранной камеры
   const bits = [L('Кривую ионизации измеряют при РИП 100 см и поле не меньше 10 × 10 см, сканируя к поверхности.', 'The depth-ionization curve is measured at SSD 100 cm with a field of at least 10 × 10 cm, scanning toward the surface.')];
   if (c?.type === 'pp') {
-    bits.push(L('TRS-398: точка измерения — внутренняя поверхность входного окна с учётом его водоэквивалентной толщины.', 'TRS-398: the point of measurement is the inner surface of the entrance window, taking its water-equivalent thickness into account.'));
+    const wet = Number.isFinite(c.windowMgCm2) ? fmt(c.windowMgCm2 / 100, 2) : '';
+    bits.push(wet
+      ? L(`TRS-398: точка измерения — внутренняя поверхность входного окна с учётом его водоэквивалентной толщины (${wet} мм, табл. 5).`, `TRS-398: the point of measurement is the inner surface of the entrance window, taking its water-equivalent thickness into account (${wet} mm, Table 5).`)
+      : L('TRS-398: точка измерения — внутренняя поверхность входного окна с учётом его водоэквивалентной толщины.', 'TRS-398: the point of measurement is the inner surface of the entrance window, taking its water-equivalent thickness into account.'));
     if (c.r385) bits.push(L(`Report 385: точка измерения ${fmt(c.r385.shiftMm, 1)} мм за наружной поверхностью окна (табл. 3).`, `Report 385: the point of measurement is ${fmt(c.r385.shiftMm, 1)} mm behind the outer surface of the window (Table 3).`));
   } else if (c?.type === 'cyl') {
     const rc = c.trsRcylMm ?? c.rCavMm;
@@ -206,6 +209,58 @@ function applyVisibility(data, r) {
     if (c.r385) bits.push(L(`Report 385: сдвиг ${fmt(c.r385.shiftMm, 1)} мм выше центра камеры (табл. 2).`, `Report 385: shift of ${fmt(c.r385.shiftMm, 1)} mm upstream of the chamber center (Table 2).`));
   }
   $('#e-epom-hint').textContent = bits.join(' ');
+  // всплывающая подсказка к R50 и I50: глубины кривой отнесены к точке измерения камеры (только пояснение, расчёт не меняется)
+  const pop = r50PointPop(c);
+  for (const id of ['#e-lbl-i50', '#e-lbl-r50']) $(id).dataset.pop = pop;
+}
+
+/**
+ * Подсказка «R50 по кривой, сдвинутой на точку измерения камеры»: у плоскопараллельной — на водоэквивалентную толщину
+ * входного окна (WET), у цилиндрической — на 0,5·r_cyl. TRS-398 Rev.1, разд. 4.2.5, 7.2.1, 7.3.2; табл. 5 (толщина окна),
+ * табл. 18 (прим. a, b). Введённое значение R50 / I50 калькулятор не пересчитывает.
+ */
+function r50PointPop(c) {
+  const name = c && !c.other ? eChamberLabel(c) : '';
+  const body = [];
+  if (c?.type === 'pp') {
+    const wet = Number.isFinite(c.windowMgCm2) ? c.windowMgCm2 / 100 : NaN; // мм водного эквивалента
+    body.push(L(
+      'Глубина каждой точки кривой ионизации — глубина <b>точки измерения</b> камеры. У плоскопараллельной камеры это внутренняя поверхность входного окна в его центре, поэтому кривую сдвигают на <b>водоэквивалентную толщину окна</b> (WET): WET [мм] = толщина [мг/см²] / 100.',
+      'The depth of each point of the ionization curve is the depth of the chamber\'s <b>point of measurement</b>. For a plane-parallel chamber this is the inner surface of the entrance window at its centre, so the curve is shifted by the <b>water-equivalent window thickness</b> (WET): WET [mm] = thickness [mg/cm²] / 100.',
+    ));
+    if (Number.isFinite(wet)) {
+      const geo = Number.isFinite(c.windowMm) && Math.abs(c.windowMm - wet) >= 0.05;
+      body.push(L(
+        `${esc(name)}: окно ${fmt(c.windowMgCm2, c.windowMgCm2 < 10 ? 2 : 0)} мг/см², WET = ${fmt(wet, 2)} мм${geo ? ` (геометрическая толщина ${fmt(c.windowMm, 2)} мм)` : ''}. Если ноль глубины выставлен по наружной поверхности окна и кривую не сдвинули, I<sub>50</sub> и R<sub>50</sub> получатся меньше примерно на ${fmt(wet, 2)} мм, а с ними сместятся z<sub>ref</sub> и k<sub>Q</sub>.${geo ? ` Программа сканера может задавать смещение по геометрической толщине (${fmt(c.windowMm, 2)} мм) — по TRS-398 нужна водоэквивалентная, разница ${fmt(Math.abs(wet - c.windowMm), 2)} мм.` : ''}`,
+        `${esc(name)}: window ${fmt(c.windowMgCm2, c.windowMgCm2 < 10 ? 2 : 0)} mg/cm², WET = ${fmt(wet, 2)} mm${geo ? ` (geometric thickness ${fmt(c.windowMm, 2)} mm)` : ''}. If the depth zero is set at the outer window surface and the curve is not shifted, I<sub>50</sub> and R<sub>50</sub> come out about ${fmt(wet, 2)} mm too small, and z<sub>ref</sub> and k<sub>Q</sub> shift with them.${geo ? ` The scanner software may set the offset from the geometric thickness (${fmt(c.windowMm, 2)} mm); TRS-398 needs the water-equivalent one, a difference of ${fmt(Math.abs(wet - c.windowMm), 2)} mm.` : ''}`,
+      ));
+    } else {
+      body.push(L(
+        'Толщину окна в мг/см² возьмите из паспорта камеры (для распространённых камер — TRS-398 Rev.1, табл. 5: PTW 34001 Roos 132 мг/см² = 1,32 мм, PTW 34045 Advanced Markus 106 мг/см² = 1,06 мм). Без сдвига I<sub>50</sub> и R<sub>50</sub> получатся меньше на эту толщину.',
+        'Take the window thickness in mg/cm² from the chamber data sheet (for common chambers, TRS-398 Rev.1, Table 5: PTW 34001 Roos 132 mg/cm² = 1.32 mm, PTW 34045 Advanced Markus 106 mg/cm² = 1.06 mm). Without the shift, I<sub>50</sub> and R<sub>50</sub> come out smaller by this thickness.',
+      ));
+    }
+  } else if (c?.type === 'cyl') {
+    const rc = c.trsRcylMm ?? c.rCavMm;
+    const sh = Number.isFinite(rc) ? L(`0,5·r<sub>cyl</sub> = ${fmt(0.5 * rc, 2)} мм`, `0.5·r<sub>cyl</sub> = ${fmt(0.5 * rc, 2)} mm`) : L('0,5·r<sub>cyl</sub>', '0.5·r<sub>cyl</sub>');
+    body.push(L(
+      `Глубина каждой точки кривой ионизации — глубина <b>точки измерения</b> камеры. У цилиндрической камеры она на ${sh} ближе к поверхности, чем центр полости: кривую, снятую по центру камеры, сдвигают к поверхности на эту величину. Цилиндрическую камеру для R<sub>50</sub> используют только при R<sub>50</sub> &gt; 3 г/см²; сдвиг приблизителен. Без сдвига I<sub>50</sub> и R<sub>50</sub> получатся больше.`,
+      `The depth of each point of the ionization curve is the depth of the chamber's <b>point of measurement</b>. For a cylindrical chamber it lies ${sh} closer to the surface than the cavity centre: a curve taken at the chamber centre is shifted toward the surface by this amount. A cylindrical chamber is used for R<sub>50</sub> only at R<sub>50</sub> &gt; 3 g/cm²; the shift is approximate. Without the shift, I<sub>50</sub> and R<sub>50</sub> come out larger.`,
+    ));
+  } else {
+    body.push(L(
+      'Глубина каждой точки кривой ионизации — глубина <b>точки измерения</b> камеры. У плоскопараллельной камеры это внутренняя поверхность входного окна: кривую сдвигают на водоэквивалентную толщину окна (WET; PTW 34001 Roos — 132 мг/см² = 1,32 мм, PTW 34045 Advanced Markus — 106 мг/см² = 1,06 мм). У цилиндрической — на 0,5·r<sub>cyl</sub> к поверхности.',
+      'The depth of each point of the ionization curve is the depth of the chamber\'s <b>point of measurement</b>. For a plane-parallel chamber this is the inner surface of the entrance window: the curve is shifted by the water-equivalent window thickness (WET; PTW 34001 Roos 132 mg/cm² = 1.32 mm, PTW 34045 Advanced Markus 106 mg/cm² = 1.06 mm). For a cylindrical chamber, by 0.5·r<sub>cyl</sub> toward the surface.',
+    ));
+  }
+  body.push(L(
+    'Калькулятор введённое значение не пересчитывает: вводите I<sub>50</sub> или R<sub>50</sub>, уже найденные по сдвинутой кривой. «Кривая дозы электронов» (вкладка «Инструменты») делает этот сдвиг сама и переносит результат сюда.',
+    'The calculator does not recalculate the entered value: enter I<sub>50</sub> or R<sub>50</sub> already found from the shifted curve. The Electron depth dose tool (Tools tab) applies the shift itself and transfers the result here.',
+  ));
+  return `<h4>${L('R<sub>50</sub> по кривой: точка измерения камеры', 'R<sub>50</sub> from the curve: chamber point of measurement')}</h4>${body.map((t) => `<p>${t}</p>`).join('')}<p class="src">${L(
+    'TRS-398 Rev.1, разд. 4.2.5, 7.2.1, 7.3.2; табл. 5 (толщина окна), табл. 18 (прим. a, b, c).',
+    'TRS-398 Rev.1, Sec. 4.2.5, 7.2.1, 7.3.2; Table 5 (window thickness), Table 18 (notes a, b, c).',
+  )}</p>`;
 }
 
 function renderChamberInfo(r) {

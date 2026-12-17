@@ -126,3 +126,31 @@ test('дозиметрия: T и P перед контрольными изме�
   assert.deepEqual(en.filter((t) => CYR.test(t)), []);
   assert.deepEqual(errors, []);
 });
+
+test('МВ электроны: подсказка к R50 и I50 о точке измерения камеры (WET окна, TRS-398 Rev.1, табл. 5 и 18)', async () => {
+  const { page, errors } = await openPage(browser);
+  const pause = (ms = 400) => page.waitForTimeout(ms);
+  await page.goto(`${server.url}/index.html#electrons`);
+  await pause();
+  const pop = (id) => page.locator(id).getAttribute('data-pop');
+  await page.selectOption('#e_ch_model', 'ROOS');
+  await pause();
+  assert.match(await pop('#e-lbl-r50'), /окно 132 мг\/см², WET = 1,32 мм \(геометрическая толщина 1,13 мм\)[\s\S]*не пересчитывает/);
+  assert.equal(await pop('#e-lbl-i50'), await pop('#e-lbl-r50'));
+  assert.match(await page.locator('#e-epom-hint').innerText(), /водоэквивалентной толщины \(1,32 мм, табл\. 5\)/);
+  // наведение показывает окно подсказки
+  await page.hover('#e-lbl-i50');
+  await page.waitForSelector('#hover-pop:not([hidden])');
+  assert.match(await page.locator('#hover-pop').innerText(), /R50 по кривой: точка измерения камеры/);
+  await page.selectOption('#e_ch_model', 'ADVMARKUS');
+  await pause();
+  assert.match(await pop('#e-lbl-r50'), /окно 106 мг\/см², WET = 1,06 мм/);
+  // английский: без кириллицы
+  await page.locator('#lang_en').check();
+  await pause(600);
+  await page.goto(`${server.url}/index.html#electrons`);
+  await pause();
+  assert.match(await pop('#e-lbl-r50'), /window 106 mg\/cm², WET = 1\.06 mm/);
+  assert.equal(CYR.test(await pop('#e-lbl-r50')), false);
+  assert.deepEqual(errors, []);
+});

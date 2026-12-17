@@ -165,6 +165,9 @@ test('глубинная доза: база, измерение в допуск�
   await page.setInputFiles('#sc_file', mcc([{ shift: 1.5, field: 10, ssd: 100, date: '10-Feb-2026' }], 'E'));
   await page.waitForSelector('#sc-side-head .plates-dose');
   assert.match(await page.locator('#sc-side-head .plates-dose').innerText(), /Изменение R50[\s\S]*\+1,5 мм[\s\S]*вне допуска · допуск ±1 мм \(TG-142\)/);
+  // подсказка к R50 (0.97.1): WET окна плоскопараллельной камеры, лист кривую не сдвигает
+  const r50Pop = await page.locator('#depth-root [data-pop*="Лист берёт глубины из файла как есть"]').first().getAttribute('data-pop');
+  assert.match(r50Pop, /PTW 34001 Roos — 132 мг\/см² = 1,32 мм[\s\S]*табл\. 5 и 18/);
   assert.deepEqual(errors, []);
 });
 
