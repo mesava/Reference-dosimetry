@@ -138,8 +138,14 @@ test('МВ электроны: подсказка к R50 и I50 о точке и
   assert.match(await pop('#e-lbl-r50'), /окно 132 мг\/см², WET = 1,32 мм \(геометрическая толщина 1,13 мм\)[\s\S]*не пересчитывает/);
   assert.equal(await pop('#e-lbl-i50'), await pop('#e-lbl-r50'));
   assert.match(await page.locator('#e-epom-hint').innerText(), /водоэквивалентной толщины \(1,32 мм, табл\. 5\)/);
+  assert.match(await pop('#e-lbl-r50'), /Как рассчитать WET[\s\S]*ПММА ρ = 1,19 г\/см³/);
+  // «Положение камеры»: как рассчитать и учесть WET при установке на z_ref (блок виден, когда известен R50)
+  await page.selectOption('#e_r50_method', 'r50');
+  await page.fill('#e_r50', '4');
+  await pause();
+  assert.match(await pop('#e-positions-h'), /Как учесть[\s\S]*z<sub>ref<\/sub> − WET[\s\S]*табл\. 18 и 19/);
   // наведение показывает окно подсказки
-  await page.hover('#e-lbl-i50');
+  await page.hover('#e-lbl-r50');
   await page.waitForSelector('#hover-pop:not([hidden])');
   assert.match(await page.locator('#hover-pop').innerText(), /R50 по кривой: точка измерения камеры/);
   await page.selectOption('#e_ch_model', 'ADVMARKUS');

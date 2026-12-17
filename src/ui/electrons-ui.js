@@ -12,6 +12,7 @@ import {
   renderCompliance, complianceLine, ctrlErrorText, fileStamp, checkFileFormat, compareWithFile, renderFileNote, versionText, renderNotesFlag, precisionNote,
   notifyUpdate, flashFields, richText, applyProtocol, inlineResultHtml, setInlineResult } from './common.js';
 import { makeJournalView } from './journal-view.js';
+import { wetCalcText, wetPop } from './wet-tips.js';
 
 const DRAFT_KEY = 'reference-dosimetry.electrons.v1';
 const FILE_TAG = { app: 'reference-dosimetry', module: 'electrons', version: 1 };
@@ -225,8 +226,8 @@ function r50PointPop(c) {
   if (c?.type === 'pp') {
     const wet = Number.isFinite(c.windowMgCm2) ? c.windowMgCm2 / 100 : NaN; // мм водного эквивалента
     body.push(L(
-      'Глубина каждой точки кривой ионизации — глубина <b>точки измерения</b> камеры. У плоскопараллельной камеры это внутренняя поверхность входного окна в его центре, поэтому кривую сдвигают на <b>водоэквивалентную толщину окна</b> (WET): WET [мм] = толщина [мг/см²] / 100.',
-      'The depth of each point of the ionization curve is the depth of the chamber\'s <b>point of measurement</b>. For a plane-parallel chamber this is the inner surface of the entrance window at its centre, so the curve is shifted by the <b>water-equivalent window thickness</b> (WET): WET [mm] = thickness [mg/cm²] / 100.',
+      'Глубина каждой точки кривой ионизации — глубина <b>точки измерения</b> камеры. У плоскопараллельной камеры это внутренняя поверхность входного окна в его центре, поэтому кривую сдвигают на <b>водоэквивалентную толщину окна</b> (WET).',
+      'The depth of each point of the ionization curve is the depth of the chamber\'s <b>point of measurement</b>. For a plane-parallel chamber this is the inner surface of the entrance window at its centre, so the curve is shifted by the <b>water-equivalent window thickness</b> (WET).',
     ));
     if (Number.isFinite(wet)) {
       const geo = Number.isFinite(c.windowMm) && Math.abs(c.windowMm - wet) >= 0.05;
@@ -253,13 +254,14 @@ function r50PointPop(c) {
       'The depth of each point of the ionization curve is the depth of the chamber\'s <b>point of measurement</b>. For a plane-parallel chamber this is the inner surface of the entrance window: the curve is shifted by the water-equivalent window thickness (WET; PTW 34001 Roos 132 mg/cm² = 1.32 mm, PTW 34045 Advanced Markus 106 mg/cm² = 1.06 mm). For a cylindrical chamber, by 0.5·r<sub>cyl</sub> toward the surface.',
     ));
   }
+  if (c?.type !== 'cyl') body.push(wetCalcText());
   body.push(L(
     'Калькулятор введённое значение не пересчитывает: вводите I<sub>50</sub> или R<sub>50</sub>, уже найденные по сдвинутой кривой. «Кривая дозы электронов» (вкладка «Инструменты») делает этот сдвиг сама и переносит результат сюда.',
     'The calculator does not recalculate the entered value: enter I<sub>50</sub> or R<sub>50</sub> already found from the shifted curve. The Electron depth dose tool (Tools tab) applies the shift itself and transfers the result here.',
   ));
   return `<h4>${L('R<sub>50</sub> по кривой: точка измерения камеры', 'R<sub>50</sub> from the curve: chamber point of measurement')}</h4>${body.map((t) => `<p>${t}</p>`).join('')}<p class="src">${L(
-    'TRS-398 Rev.1, разд. 4.2.5, 7.2.1, 7.3.2; табл. 5 (толщина окна), табл. 18 (прим. a, b, c).',
-    'TRS-398 Rev.1, Sec. 4.2.5, 7.2.1, 7.3.2; Table 5 (window thickness), Table 18 (notes a, b, c).',
+    'TRS-398 Rev.1, разд. 4.2.5, 7.2.1, 7.2.2 (сноска 43), 7.3.2; табл. 5 (толщина окна), табл. 18 (прим. a, b, c).',
+    'TRS-398 Rev.1, Sec. 4.2.5, 7.2.1, 7.2.2 (footnote 43), 7.3.2; Table 5 (window thickness), Table 18 (notes a, b, c).',
   )}</p>`;
 }
 
@@ -285,7 +287,9 @@ function renderChamberInfo(r) {
   }
   const keys = [r.protocol];
   box.hidden = false;
-  box.innerHTML = `<h4>${L('Положение камеры', 'Chamber position')}</h4><ul>${keys.map((k) => `<li><b>${PROTO[k].name}:</b> ${richText(p[k].text)}</li>`).join('')}</ul>`;
+  // у плоскопараллельной камеры — подсказка, как рассчитать и учесть WET окна при установке на z_ref (TRS-398 Rev.1, табл. 5, 19)
+  const wet = c?.type === 'pp' ? ` data-pop="${esc(wetPop())}" tabindex="0"` : '';
+  box.innerHTML = `<h4><span id="e-positions-h"${wet}>${L('Положение камеры', 'Chamber position')}</span></h4><ul>${keys.map((k) => `<li><b>${PROTO[k].name}:</b> ${richText(p[k].text)}</li>`).join('')}</ul>`;
 }
 
 // ------------------------------------------------------------ вывод
