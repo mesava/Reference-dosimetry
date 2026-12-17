@@ -1,4 +1,4 @@
-// Оформление (с 0.65.0): цвет вида пучка и меню разделов на узком экране.
+// Оформление (с 0.65.0): цвет вида пучка и меню разделов на узком экране; с 0.97.2 — открытый лист в ленте ярлыков виден.
 // Цвет задаёт атрибут data-beam у <html> (ставит app.js по открытой вкладке); цвета (токены --c-*) и пиктограммы
 // пучков (маски SVG) — в styles.css.
 
@@ -48,7 +48,34 @@ function initMenu() {
   });
 }
 
+/** Ярлыки листов на узком экране прокручиваются вбок (styles.css, .kv-pages): открытый лист должен быть виден —
+ *  иначе после перехода подсвеченный ярлык остаётся за краем экрана. Ленты ярлыков модули перерисовывают сами,
+ *  поэтому смотрим на изменения DOM и после каждого прокручиваем ленту к ярлыку с aria-current. */
+function keepActiveSheetVisible() {
+  let queued = false;
+  const run = () => {
+    queued = false;
+    for (const nav of document.querySelectorAll('nav.kv-pages, nav.subtools')) {
+      if (nav.scrollWidth <= nav.clientWidth + 1) continue;
+      const a = nav.querySelector('a[aria-current="page"]');
+      if (!a || !a.offsetParent) continue;
+      const left = a.getBoundingClientRect().left - nav.getBoundingClientRect().left + nav.scrollLeft;
+      if (left >= nav.scrollLeft && left + a.offsetWidth <= nav.scrollLeft + nav.clientWidth) continue;
+      nav.scrollLeft = Math.max(0, left - (nav.clientWidth - a.offsetWidth) / 2);
+    }
+  };
+  const queue = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(run);
+  };
+  new MutationObserver(queue).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-current', 'hidden'] });
+  window.addEventListener('resize', queue);
+  queue();
+}
+
 export function initLook() {
   markBeamTabs();
   initMenu();
+  keepActiveSheetVisible();
 }

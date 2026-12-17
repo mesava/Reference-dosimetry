@@ -217,7 +217,7 @@ a.sec-link:hover { color: var(--accent); }
 @media print { a.sec-link { text-decoration: none; } }
 
 /* ------------------------------------------------------------ «Начало»: сценарии работы */
-.start { max-width: var(--page-max); margin: 0 auto; padding: 24px 16px 48px; display: grid; gap: 18px; }
+.start { max-width: var(--page-max); margin: 0 auto; padding: 24px 16px 48px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
 .start-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: stretch; }
 @media (min-width: 820px) { .start-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 /* широкий экран (0.65.1): «Начало» на всю ширину шапки, карточки в три столбца — «Дозиметрия» посередине на две строки; «Брахитерапия» (0.80.2) — под «Инструментами» */
@@ -2146,3 +2146,25 @@ table.kv-prot-sign tr.sig-cap td { padding: 1px 0 0; font-size: 10.5px; color: v
 .tps .tps-na { margin-top: 8px; }
 .depth.tps .sc-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
 .depth.tps .sc-layout > * { grid-column: 1; max-width: 1040px; }
+
+/* ------------------------------------------------------------ телефон (0.97.2): «Система планирования» и ярлыки листов */
+.tps .kv-pages { margin-bottom: 10px; }
+@media (max-width: 560px) {
+  /* таблицы с полями ввода прокручиваются вбок внутри карточки: поля не уже, чем нужно для числа, и тень у края,
+     пока таблица не прокручена до конца */
+  .tps .table-wrap {
+    margin-inline: -4px; padding-inline: 4px;
+    background:
+      linear-gradient(to right, var(--sheet) 40%, transparent) left / 24px 100% no-repeat local,
+      linear-gradient(to left, var(--sheet) 40%, transparent) right / 24px 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--ink) 22%, transparent), transparent) left / 10px 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--ink) 22%, transparent), transparent) right / 10px 100% no-repeat scroll;
+  }
+  .tps table.factors input.num, .tps table.factors input.tps-in.num { min-width: 5.5em; }
+  .tps table.factors input:not(.num):not([type="checkbox"]):not([type="radio"]) { min-width: 8em; }
+  .tps table.factors select { min-width: 8.5em; }
+  .tps table.tps-algs select { min-width: 11em; }
+  .tps table.tps-reg td:first-child { min-width: 170px; }
+  .tps table.tps-rows td:first-child { min-width: 130px; }
+  .tps table.tps-tecdoc input.tps-tpt { min-width: 3.5em; }
+}

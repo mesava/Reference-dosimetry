@@ -1,6 +1,7 @@
 // Раздел «Система планирования» (0.92.0): пункт главного меню, карточка системы (алгоритмы, пучки), реестр тестов AAPM
 // MPPG 5.b, тест 5.1 с дозой на МЕ из калибровки журнала, тест 5.4 с областями (высокая доза, полутень, хвост), запись в
-// журнал, «не применимо», решение физика с основанием, английский интерфейс, меню на телефоне. С 0.93.0 — лист «Кривые
+// журнал, «не применимо», решение физика с основанием, английский интерфейс, меню на телефоне (с 0.97.2 — страница не
+// шире экрана телефона на всех листах). С 0.93.0 — лист «Кривые
 // из RT Dose»: синтетические RT Plan и RT Dose, PDD из файла, области MPPG 5.b, запись, доза на МЕ в тест 5.1. С 0.94.0 —
 // лист «IMRT/VMAT»: камера от предписанной дозы, строки γ из отчёта, своя 3D-γ по файлам, запись плана, реестр.
 import { test, before, after } from 'node:test';
@@ -160,6 +161,27 @@ test('система планирования: меню на телефоне и
   await page.click('.modules a[data-module="tps"]');
   await page.waitForSelector('#tps-root');
   assert.match(await page.locator('#tps-root').innerText(), /Нужен ускоритель с пучками фотонов или электронов/);
+  assert.deepEqual(errors, []);
+});
+
+// 0.97.2: на телефоне раздел не шире экрана (раньше страница растягивалась до ~980 px — таблицы с полями ввода
+// раздвигали столбец сетки .start), таблицы прокручиваются внутри карточки, ярлык открытого листа виден в ленте
+test('система планирования на телефоне: страница не шире экрана на всех листах, открытый лист виден', async () => {
+  const { page, errors } = await openPage(browser, { viewport: { width: 390, height: 844 }, mobile: true });
+  await seed(page, { ...JOURNAL, tpsSystems: [{ id: 't1', product: 'monaco', name: '', version: '6.1.4', algorithms: [{ id: 'a1', algo: 'xvmc', grid: '3' }, { id: 'a2', algo: 'cc', grid: '3' }], beams: ['b6', 'b10', 'e6'] }] });
+  for (const sh of ['tps', 'tps/registry', 'tps/points', 'tps/curves', 'tps/plans', 'tps/routine', 'tps/tecdoc', 'tps/report']) {
+    await page.goto(`${server.url}/index.html#${sh}`);
+    await page.waitForSelector('#tps-root .kv-pages a[aria-current="page"]');
+    await page.waitForTimeout(100);
+    const m = await page.evaluate(() => {
+      const nav = document.querySelector('#tps-root .kv-pages');
+      const a = nav.querySelector('a[aria-current="page"]').getBoundingClientRect();
+      const n = nav.getBoundingClientRect();
+      return { sw: document.documentElement.scrollWidth, vw: document.documentElement.clientWidth, inNav: a.left >= n.left - 1 && a.right <= n.right + 1 };
+    });
+    assert.ok(m.sw <= m.vw, `${sh}: страница ${m.sw} px при экране ${m.vw} px`);
+    assert.ok(m.inNav, `${sh}: ярлык открытого листа за краем ленты`);
+  }
   assert.deepEqual(errors, []);
 });
 
