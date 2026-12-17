@@ -27,6 +27,7 @@ import { makeCombo } from './widgets.js';
 import { getJournal, updateJournal, onJournal } from './journal-store.js';
 import { fmtDate } from './journal-common.js';
 import { tpsTip } from './tps-tips.js';
+import { howtoOf, HOW_SHEETS } from '../core/tps-howto.js';
 
 const KEY = 'reference-dosimetry.tps';
 const SHEETS = ['systems', 'registry', 'points', 'curves', 'plans', 'routine', 'tecdoc', 'report'];
@@ -215,6 +216,23 @@ function tolSummary(t) {
   return Object.entries(t.regions).map(([r, v]) => (fin(v) ? tolText(v, r) : L('без числа', 'no figure'))).join(' / ');
 }
 
+/**
+ * «Как выполнить» (core/tps-howto.js): что спланировать и измерить, чем, где ввести. summary — содержимое <summary>
+ * (в реестре это название теста, на листе — «Как выполнить тест …»).
+ */
+const howOpen = new Set(); // раскрытые блоки «Как выполнить» (между перерисовками листа): 'r:5.1' — реестр, 's:5.1' — лист
+function howHtml(t, summary = null) {
+  const h = howtoOf(t?.id);
+  if (!h) return '';
+  const key = `${summary ? 'r' : 's'}:${t.id}`;
+  const where = h.where.map((k) => `<a href="#${HOW_SHEETS[k].to}" data-goto="${HOW_SHEETS[k].to}">${esc(L(`«${HOW_SHEETS[k].name()}»`, `“${HOW_SHEETS[k].name()}”`))}</a>`).join(', ');
+  const sum = summary ?? esc(t.set === 'tecdoc' ? L('Как выполнить (TECDOC-1583)', 'How to perform (TECDOC-1583)') : L(`Как выполнить тест ${t.id}`, `How to perform test ${t.id}`));
+  return `<details class="tps-how${summary ? ' tps-how-reg' : ''}" data-how="${esc(key)}"${howOpen.has(key) ? ' open' : ''}><summary>${sum}</summary><div class="tps-how-body"><ol>${h.steps().map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
+    ${h.detector ? `<p><b>${esc(L('Чем измерять', 'Detector'))}:</b> ${esc(h.detector())}.</p>` : ''}
+    <p><b>${esc(L(h.where.length > 1 ? 'Где ввести (листы)' : 'Где ввести (лист)', h.where.length > 1 ? 'Where to enter (sheets)' : 'Where to enter (sheet)'))}:</b> ${where}.</p>
+    <p><small class="src">${esc(h.ref())}</small></p></div></details>`;
+}
+
 function registryHtml(j) {
   const c = current(j);
   const need = needSystemHtml(j, c);
@@ -228,7 +246,7 @@ function registryHtml(j) {
   const tables = reg.kinds
     .map((k) => `<h3 class="tps-h3">${esc(k.kind === 'electron' ? L('Электроны', 'Electrons') : L('Фотоны', 'Photons'))}</h3>
       <div class="table-wrap"><table class="factors tps-reg"><thead><tr><th>${esc(L('Тест', 'Test'))}</th><th>${esc(L('Допуск', 'Tolerance'))}</th>${k.beams.map((b) => `<th class="v"><span class="nocase">${esc(b.beam.name || L('пучок', 'beam'))}</span></th>`).join('')}</tr></thead><tbody>${k.tests
-        .map((row) => `<tr><td><b>${esc(row.test.id)}</b> ${esc(row.test.title())}${row.test.mode === 'plan' ? ` <small class="muted">(${esc(L('лист «IMRT/VMAT»', 'IMRT/VMAT sheet'))})</small>` : ''}</td><td class="tps-tol"><small>${esc(tolSummary(row.test))}</small></td>${row.cells
+        .map((row) => `<tr><td>${howHtml(row.test, `<b>${esc(row.test.id)}</b> ${esc(row.test.title())}${row.test.mode === 'plan' ? ` <small class="muted">(${esc(L('лист «IMRT/VMAT»', 'IMRT/VMAT sheet'))})</small>` : ''}`) || `<b>${esc(row.test.id)}</b> ${esc(row.test.title())}`}</td><td class="tps-tol"><small>${esc(tolSummary(row.test))}</small></td>${row.cells
           .map((cell) => {
             const [cls, t] = (STATUS_CHIP[cell.status] ?? STATUS_CHIP.none)();
             const label = cell.status === 'na' ? L('н/п', 'n/a') : cell.last ? `${fmtDate(cell.last.date)}${cell.plansNeed ? ` · ${cell.plans}/${cell.plansNeed}` : ''}` : '—';
@@ -239,7 +257,7 @@ function registryHtml(j) {
         .join('')}</tbody></table></div>`)
     .join('');
   return `${introHtml()}<div class="sc-layout">${head}${counts}${pbWarn}${tables}${baseNotesHtml(j, c)}
-    <p class="sub-hint">${esc(L('Нажмите ячейку, чтобы ввести проверку или посмотреть последнюю. Тесты 5.4–5.8 нужны для каждого открытого поля и каждого физического клина (это отдельные пучки); 5.9 — только для динамического клина; 5.2 — один раз на алгоритм; 6.1 — для каждого КТ, по которому считают дозу.', 'Click a cell to enter a check or view the last one. Tests 5.4–5.8 are needed for each open field and each physical wedge (separate beams); 5.9 only for a nonphysical wedge; 5.2 once per algorithm; 6.1 for each CT used for dose calculation.'))} <small class="src">${esc(L(`${MPPG}, разд. 5.1, табл. 5 (сноска b), разд. 6.1.`, `${MPPG}, Sec. 5.1, Table 5 (note b), Sec. 6.1.`))}</small></p></section></div>`;
+    <p class="sub-hint">${esc(L('Нажмите название теста, чтобы раскрыть, как его выполнить; нажмите ячейку, чтобы ввести проверку или посмотреть последнюю. Тесты 5.4–5.8 нужны для каждого открытого поля и каждого физического клина (это отдельные пучки); 5.9 — только для динамического клина; 5.2 — один раз на алгоритм; 6.1 — для каждого КТ, по которому считают дозу.', 'Click a test name to see how to perform it; click a cell to enter a check or view the last one. Tests 5.4–5.8 are needed for each open field and each physical wedge (separate beams); 5.9 only for a nonphysical wedge; 5.2 once per algorithm; 6.1 for each CT used for dose calculation.'))} <small class="src">${esc(L(`${MPPG}, разд. 5.1, табл. 5 (сноска b), разд. 6.1.`, `${MPPG}, Sec. 5.1, Table 5 (note b), Sec. 6.1.`))}</small></p></section></div>`;
 }
 
 /** Одна ли база измерений у всех алгоритмов: по последним проверкам по кривой (curveBaseNotes). */
@@ -318,6 +336,7 @@ function pointsHtml(j) {
     : L('числа в MPPG 5.b для этого теста — в табл. 9 (камера 2 % / 3 % от предписанной дозы, матрица: разбор при γ 2 %/2 мм локально, итог > 95 % при 3 %/2 мм с порогом 10 %, сквозная проверка 5 %); формы ввода — в следующей версии', 'MPPG 5.b figures for this test are in Table 9 (chamber 2% / 3% of prescribed dose; array: investigate at γ 2%/2 mm local, final > 95% at 3%/2 mm with 10% threshold; end-to-end 5%); input forms come in the next version');
   const head = `${sel}
     <p class="tps-test"><b>${esc(t.id)}</b> ${esc(t.title())}. <span${tpsTip(t.prefill === 'cal' ? 'cal' : 'tol')}>${esc(L('Допуск', 'Tolerance'))}</span>: ${esc(regionsLine)}. <small class="src">${esc(t.ref())}</small></p>
+    ${howHtml(t)}
     ${t.hetero && ALGORITHMS[c.alg.algo]?.hetero === false ? `<p class="jlink-st warn">${esc(L('Pencil Beam неприемлем в неоднородной среде (MPPG 5.b, разд. 6.2, рек. 1).', 'Pencil Beam is unacceptable in heterogeneous media (MPPG 5.b, Sec. 6.2, rec. 1).'))}</p>` : ''}
     ${na ? `<p class="jlink-st warn">${esc(L(`Отмечен как неприменимый: ${na}.`, `Marked as not applicable: ${na}.`))} <button type="button" class="link-btn" data-tps-act="na-off">${esc(L('Снять отметку', 'Remove the mark'))}</button></p>` : ''}
     <div class="grid">
@@ -630,6 +649,7 @@ function curvesHtml(j) {
   const t = c.test;
   const head = `${sel}
     <p class="tps-test"><b>${esc(t.id)}</b> ${esc(t.title())}. ${esc(L('Допуск', 'Tolerance'))}: ${esc(Object.entries(t.regions).map(([r, v]) => `${REGIONS[r].name()} — ${tolText(v, r)}`).join('; '))}. <small class="src">${esc(t.ref())}</small></p>
+    ${howHtml(t)}
     <div class="grid">
       <div class="field"><label for="tps_date">${esc(L('Дата проверки', 'Check date'))}</label><input type="date" id="tps_date" data-d="date" value="${esc(draft.date || today())}"></div>
       <div class="field span-2"><label for="tps_staff">${esc(L('Сотрудники', 'Staff'))}</label><div class="combo" data-list="staff"><input type="text" id="tps_staff" data-d="staff" value="${esc(draft.staff)}"></div></div>
@@ -968,6 +988,7 @@ function plansHtml(j) {
   const names = t.id === '7.3' ? [L('TG-119 голова-шея', 'TG-119 head and neck'), L('TG-119 C-образная мишень', 'TG-119 C-shape')] : [];
   const head = `${sel}
     <p class="tps-test"><b>${esc(t.id)}</b> ${esc(t.title())}. <span${tpsTip('plan')}>${esc(L('Допуск', 'Tolerance'))}</span>: ${esc(Object.entries(t.regions).map(([r, v]) => `${REGIONS[r].name()} — ${tolText(v, r)}`).join('; '))}${t.gamma ? esc(L('; γ 3 %/2 мм, глобально, порог 10 % — больше 95 % точек', '; γ 3%/2 mm, global, 10% threshold: more than 95% of points')) : ''}. <small class="src">${esc(t.ref())}</small></p>
+    ${howHtml(t)}
     <p class="sub-hint">${esc(L(`Записано планов: ${done} из ${t.plans ?? 1} (MPPG 5.b просит не меньше двух). Каждая техника (VMAT, IMRT) и энергия проверяется отдельно.`, `Plans recorded: ${done} of ${t.plans ?? 1} (MPPG 5.b asks for at least two). Each technique (VMAT, IMRT) and energy is validated separately.`))}</p>
     ${na ? `<p class="jlink-st warn">${esc(L(`Отмечен как неприменимый: ${na}.`, `Marked as not applicable: ${na}.`))} <button type="button" class="link-btn" data-tps-act="na-off">${esc(L('Снять отметку', 'Remove the mark'))}</button></p>` : ''}
     <div class="grid">
@@ -1123,6 +1144,7 @@ function routineHtml(j) {
   const setText = (x) => L(`версия ${x.version || '—'} от ${fmtDate(x.date)} · кривых: ${x.curves.length}`, `version ${x.version || '—'} of ${fmtDate(x.date)} · curves: ${x.curves.length}`);
   const head = `${sel}
     <p class="tps-test"><b>${esc(t.id)}</b> ${esc(t.title())}. <span${tpsTip('routine')}>${esc(L('Допуск', 'Tolerance'))}</span>: ${esc(L('1 %/1 мм к опорному расчёту (доза — на МЕ, % от максимума опорной кривой)', '1%/1 mm to the reference calculation (dose per MU, % of the reference curve maximum)'))}. <small class="src">${esc(t.ref())}</small></p>
+    ${howHtml(t)}
     <div class="grid">
       <div class="field"><label for="tps_date">${esc(L('Дата проверки', 'Check date'))}</label><input type="date" id="tps_date" data-d="date" value="${esc(draft.date || today())}"></div>
       <div class="field span-2"><label for="tps_staff">${esc(L('Сотрудники', 'Staff'))}</label><div class="combo" data-list="staff"><input type="text" id="tps_staff" data-d="staff" value="${esc(draft.staff)}"></div></div>
@@ -1388,7 +1410,7 @@ function tecdocHtml(j) {
       <div class="field"><label for="tps_date">${esc(L('Дата проверки', 'Check date'))}</label><input type="date" id="tps_date" data-d="date" value="${esc(draft.date || today())}"></div>
       <div class="field span-2"><label for="tps_staff">${esc(L('Сотрудники', 'Staff'))}</label><div class="combo" data-list="staff"><input type="text" id="tps_staff" data-d="staff" value="${esc(draft.staff)}"></div></div>
     </div>
-    <p class="sub-hint">${esc(L('Клиническая проверка системы по IAEA TECDOC-1583: путь от КТ фантома до дозы в его точках — как у пациента. Расчёт в той сетке, что в работе; каждый алгоритм — отдельно. Дополняет тесты MPPG 5.b и в реестр не входит.', 'Clinical commissioning per IAEA TECDOC-1583: from the phantom CT to the dose at its points, as for a patient. Calculate with the clinical grid; each algorithm separately. Complements the MPPG 5.b tests and is not part of the registry.'))}</p></section>`;
+    <p class="sub-hint">${esc(L('Клиническая проверка системы по IAEA TECDOC-1583: путь от КТ фантома до дозы в его точках — как у пациента. Расчёт в той сетке, что в работе; каждый алгоритм — отдельно. Дополняет тесты MPPG 5.b и в реестр не входит.', 'Clinical commissioning per IAEA TECDOC-1583: from the phantom CT to the dose at its points, as for a patient. Calculate with the clinical grid; each algorithm separately. Complements the MPPG 5.b tests and is not part of the registry.'))}</p>${howHtml(c.test)}</section>`;
   const body = caseId === 'A1' ? tecdocContourCard(f, now) : `${tecdocCaseCard(tc)}${tecdocPointsCard(tc, f, now)}${tecdocMuCard(tc, f, now)}`;
   const verdict = `<section class="start-card plates-card"><h2><span class="step-no">${caseId === 'A1' ? 3 : 5}</span> <span${tpsTip('verdict')}>${esc(L('Итог и запись в журнал', 'Result and journal record'))}</span></h2>
     <div id="tps-tsum">${tecdocSumHtml(caseId, now)}</div>
@@ -1646,6 +1668,11 @@ export function initTps() {
   statusEl = $('#tps-status');
   load();
   const root = $('#tps-root');
+  // «Как выполнить»: помнить раскрытые блоки между перерисовками (toggle не всплывает — ловим на погружении)
+  root?.addEventListener('toggle', (e) => {
+    const k = e.target?.dataset?.how;
+    if (k) (e.target.open ? howOpen.add(k) : howOpen.delete(k));
+  }, true);
   root?.addEventListener('input', (e) => {
     const t = e.target;
     if (t.dataset.row != null && (t.dataset.f === 'calc' || t.dataset.f === 'meas' || t.dataset.f === 'label')) {

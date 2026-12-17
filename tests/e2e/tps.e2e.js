@@ -141,6 +141,24 @@ test('система планирования: карточка, реестр, 5
   assert.match(await page.locator('button[data-tps-cell="5.4"][data-beam="b6"]').innerText(), /✓/);
   assert.equal(await page.locator('button[data-tps-cell="5.9"][data-beam="b6"]').innerText(), 'н/п');
 
+  // 0.97.3: «Как выполнить» — раскрывается по названию теста, остаётся раскрытым после перерисовки, ссылка ведёт на лист
+  const how = page.locator('details.tps-how-reg[data-how="r:6.2"]').first();
+  assert.equal(await how.evaluate((d) => d.open), false);
+  await how.locator('summary').click();
+  assert.match(await how.locator('.tps-how-body').innerText(), /13 см лёгочного[\s\S]*Где ввести \(лист\): «Сравнение в точках»/);
+  assert.equal(await page.locator('details.tps-how-reg').count() >= 20, true);
+  await page.click('#lang_en');
+  await page.waitForSelector('text=MPPG 5.b test registry');
+  assert.match(await page.locator('details.tps-how-reg[data-how="r:6.2"]').first().locator('.tps-how-body').innerText(), /Where to enter \(sheet\): “Point comparison”/);
+  await page.click('#lang_ru');
+  await page.waitForSelector('text=Реестр тестов MPPG 5.b');
+  await page.locator('details.tps-how-reg[data-how="r:6.2"]').first().locator('a[data-goto="tps/points"]').click();
+  await page.waitForSelector('#tps-root .kv-pages a[data-goto="tps/points"][aria-current="page"]');
+  const sheetHow = page.locator('details.tps-how[data-how^="s:"]');
+  assert.match(await sheetHow.locator('summary').innerText(), /^Как выполнить тест \d\.\d$/);
+  await page.click('#tps-root .kv-pages a[data-goto="tps/registry"]');
+  await page.waitForSelector('table.tps-reg');
+
   // CC не считает электроны: в реестре одна таблица
   const cc = j.tpsSystems[0].algorithms[1].id;
   await page.selectOption('#tps_alg', cc);
