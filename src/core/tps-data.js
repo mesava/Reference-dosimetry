@@ -92,7 +92,7 @@ export const testOf = (id) => TESTS.find((t) => t.id === id) ?? null;
 /** Тесты MPPG 5.b вида пучка; kind 'any' — общие (плановый контроль) — в конце. Случаи TECDOC-1583 — только с tecdoc. */
 export const testsFor = (kind, { tecdoc = false } = {}) => [...TESTS.filter((t) => t.kind === kind), ...TESTS.filter((t) => t.kind === 'any')].filter((t) => (t.set === 'tecdoc') === tecdoc);
 
-export const TPS_DEFAULTS = { id: '', name: '', product: 'monaco', version: '', since: '', notes: '', retired: '', algorithms: [], beams: [], na: {}, curves: [], report: {} };
+export const TPS_DEFAULTS = { id: '', name: '', product: 'monaco', version: '', since: '', notes: '', retired: '', algorithms: [], beams: [], na: {}, curves: [], report: {}, matched: {} };
 export const ALG_DEFAULTS = { id: '', algo: 'xvmc', name: '', version: '', grid: '', notes: '' };
 
 /** Нормализация списка систем из файла журнала. */
@@ -108,6 +108,8 @@ export function normalizeTpsSystems(list) {
       s.curves = (Array.isArray(x.curves) ? x.curves : []).filter((c) => c && typeof c === 'object' && Array.isArray(c.curve) && ['pdd', 'x', 'y'].includes(c.axis)).map((c) => ({ ...c, id: c.id || newId('tcv'), version: String(c.version ?? ''), key: String(c.key ?? ''), calcId: String(c.calcId ?? ''), software: String(c.software ?? '') }));
       // отчёт о вводе в работу (с 0.97.0, core/tps-report.js): объект как есть, нормализуется при чтении
       s.report = x.report && typeof x.report === 'object' && !Array.isArray(x.report) ? x.report : {};
+      // смэтченные ускорители (с 0.98.0): { id аппарата: id аппарата-образца } — одна модель пучков в СП на оба
+      s.matched = x.matched && typeof x.matched === 'object' && !Array.isArray(x.matched) ? Object.fromEntries(Object.entries(x.matched).filter(([k, v]) => typeof v === 'string' && v && v !== k)) : {};
       s.na = x.na && typeof x.na === 'object' && !Array.isArray(x.na) ? Object.fromEntries(Object.entries(x.na).map(([k, v]) => [k, String(v ?? '')])) : {};
       for (const k of ['name', 'version', 'since', 'notes', 'retired']) s[k] = String(s[k] ?? '');
       return s;

@@ -434,3 +434,41 @@ test('отчёт о вводе в работу: пункты прил. A у си
   await page.emulateMedia({ media: 'screen' });
   assert.deepEqual(errors, []);
 });
+
+// 0.98.0: смэтченные ускорители — второй аппарат считается по модели образца, тесты не дублируются
+test('система планирования: смэтченные ускорители — пары пучков, общий столбец реестра', async () => {
+  const { page, errors } = await openPage(browser);
+  const j = {
+    ...JOURNAL,
+    machines: [
+      { id: 'm1', name: 'Elekta Versa HD', serial: '151000', kind: 'linac', beams: [{ id: 'b6', kind: 'photon', name: '6 MV' }, { id: 'b10', kind: 'photon', name: '10 MV' }] },
+      { id: 'm3', name: 'Elekta Versa HD', serial: '151001', kind: 'linac', beams: [{ id: 'd6', kind: 'photon', name: '6 MV' }, { id: 'd10', kind: 'photon', name: '10 MV' }, { id: 'd18', kind: 'photon', name: '18 MV' }] },
+    ],
+    sessions: [],
+    tpsSystems: [{ id: 'tps1', product: 'monaco', version: '6.1.4', algorithms: [{ id: 'alg1', algo: 'xvmc', grid: '3' }], beams: ['b6', 'b10', 'd6'] }],
+  };
+  await seed(page, j);
+  await page.goto(`${server.url}/index.html#tps`);
+  await page.waitForSelector('select[data-tps-match="m3"]');
+  assert.deepEqual(norm(await page.locator('.tps-mach > b').allInnerTexts()), ['Elekta Versa HD (№ 151000)', 'Elekta Versa HD (№ 151001)']);
+  await page.selectOption('select[data-tps-match="m3"]', 'm1');
+  await page.waitForSelector('.tps-mach-matched');
+  assert.deepEqual(norm(await page.locator('.tps-mach-matched .tps-twin').allInnerTexts()), ['6 MV = 6 MV', '10 MV = 10 MV', '18 MV — нет пары']);
+  assert.equal(await page.locator('input[data-tps-beam="d6"]').count(), 0);
+  let jj = await journalOf(page);
+  assert.deepEqual(jj.tpsSystems[0].matched, { m3: 'm1' });
+  assert.deepEqual(jj.tpsSystems[0].beams, ['b6', 'b10']);
+  assert.match(await page.locator('.tps-card .sub-hint').first().innerText(), /Смэтченный аппарат считается по модели образца/);
+  // реестр: два столбца, под названием — оба аппарата
+  await page.click('#tps-root .kv-pages a[data-goto="tps/registry"]');
+  await page.waitForSelector('table.tps-reg');
+  assert.equal(await page.locator('table.tps-reg thead th.v').count(), 2);
+  assert.match(await page.locator('table.tps-reg thead th.v').first().innerText(), /6 MV\s*№ 151000 = № 151001/);
+  // снять
+  await page.click('#tps-root .kv-pages a[data-goto="tps"]');
+  await page.selectOption('select[data-tps-match="m3"]', '');
+  await page.waitForSelector('input[data-tps-beam="d6"]');
+  jj = await journalOf(page);
+  assert.deepEqual(jj.tpsSystems[0].matched, {});
+  assert.deepEqual(errors, []);
+});

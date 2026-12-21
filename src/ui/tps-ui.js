@@ -7,7 +7,7 @@
 import { L } from '../core/i18n.js';
 import {
   PRODUCTS, productText, ALGORITHMS, algoText, REGIONS, testOf, testsFor, compareTps, checkStatus, calibrationDose,
-  addTps, updateTps, removeTps, addAlgorithm, updateAlgorithm, removeAlgorithm, setTpsBeam, tpsCandidateBeams, tpsBeams, tpsOf, algOf, tpsText,
+  addTps, updateTps, removeTps, addAlgorithm, updateAlgorithm, removeAlgorithm, setTpsBeam, setMatched, matchedRef, matchPairs, machineLabel, machinesText, tpsCandidateBeams, tpsBeams, tpsOf, algOf, tpsText,
   registry, cellKey, setNotApplicable, recordTpsCheck, removeTpsCheck, MPPG,
 } from '../core/tps.js';
 import { CURVE_TESTS, isCurveTest, tpsFileCurves, saveTpsCurve, removeTpsCurve, tpsCurvesOf, unpackGy, readDicomFile, doseInfo, planBeams, pairCheck, tpsCurve, dosePerMu, depthOfMax, compareTpsCurve, recordTpsCurveCheck, SKIP_REASONS, TAIL_MM, algorithmNameWarning, systemWarnings, calcConflict, curveBaseNotes } from '../core/tps-curves.js';
@@ -61,7 +61,7 @@ const saved = () => L(' Сохраните журнал в файл, если а
 
 const opt = (v, t, cur) => `<option value="${esc(v)}"${String(v) === String(cur) ? ' selected' : ''}>${esc(t)}</option>`;
 const kindText = (k) => (k === 'electron' ? L('электроны', 'electrons') : L('фотоны', 'photons'));
-const beamText = (x) => `${x.beam.name || L('пучок без названия', 'unnamed beam')} · ${x.machine.name || L('аппарат', 'machine')}`;
+const beamText = (x) => `${x.beam.name || L('пучок без названия', 'unnamed beam')} · ${machinesText(getJournal(), [x.machine, ...(x.twins ?? []).map((t) => t.machine)])}`;
 const fin = Number.isFinite;
 const unitOf = (region) => (REGIONS[region]?.unit === 'mm' ? L('мм', 'mm') : REGIONS[region]?.unit === '%' ? '%' : '');
 /** Число допуска без лишних нулей: 0,5; 2; 0,02. */
@@ -134,11 +134,33 @@ function systemCardHtml(j, s, n) {
     if (!byMachine.has(x.machine.id)) byMachine.set(x.machine.id, { machine: x.machine, list: [] });
     byMachine.get(x.machine.id).list.push(x);
   }
-  const beamsHtml = [...byMachine.values()]
-    .map(({ machine, list }) => `<div class="tps-mach"><b>${esc(machine.name || L('аппарат без названия', 'unnamed machine'))}</b> ${list
-      .map((x) => `<label class="tps-beam"><input type="checkbox" data-tps-beam="${esc(x.beam.id)}" data-tps="${esc(s.id)}"${s.beams.includes(x.beam.id) ? ' checked' : ''}> ${esc(x.beam.name || L('пучок', 'beam'))} <small>(${esc(kindText(x.kind))})</small></label>`)
-      .join('')}</div>`)
+  // смэтченные ускорители (с 0.98.0): у второго аппарата вместо галочек — пары пучков с образцом
+  const machines = [...byMachine.values()];
+  const matchSel = (machine) => {
+    if (machines.length < 2) return '';
+    const refs = machines.filter((x) => x.machine.id !== machine.id && !matchedRef(s, x.machine.id));
+    const cur = matchedRef(s, machine.id);
+    const hasDeps = Object.values(s.matched ?? {}).includes(machine.id);
+    if (!refs.length || (hasDeps && !cur)) return hasDeps ? `<small class="muted tps-match-note">${esc(L('образец для смэтченных аппаратов', 'reference for matched machines'))}</small>` : '';
+    return `<label class="tps-match"><span${tpsTip('matched')}>${esc(L('Смэтчен с (одна модель в СП)', 'Matched with (one TPS model)'))}</span> <select data-tps-match="${esc(machine.id)}" data-tps="${esc(s.id)}">${opt('', L('— нет —', '— none —'), cur)}${refs.map((x) => opt(x.machine.id, machineLabel(j, x.machine), cur)).join('')}</select></label>`;
+  };
+  const beamsHtml = machines
+    .map(({ machine, list }) => {
+      const head = `<b>${esc(machineLabel(j, machine))}</b>${matchSel(machine)}`;
+      if (matchedRef(s, machine.id)) {
+        const pairs = matchPairs(j, s, machine.id);
+        return `<div class="tps-mach tps-mach-matched">${head}${pairs
+          .map((p) => (p.ref ? `<span class="tps-beam tps-twin">${esc(p.beam.name || L('пучок', 'beam'))} <small>= ${esc(p.ref.beam.name)}</small></span>` : `<span class="tps-beam tps-twin st-out" title="${esc(L('У образца нет отмеченного пучка с тем же названием и видом: отметьте его у образца или переименуйте пучок в «Оборудовании».', 'The reference machine has no marked beam with the same name and type: mark it there or rename the beam in Equipment.'))}">${esc(p.beam.name || L('пучок', 'beam'))} <small>— ${esc(L('нет пары', 'no pair'))}</small></span>`))
+          .join('')}</div>`;
+      }
+      return `<div class="tps-mach">${head} ${list
+        .map((x) => `<label class="tps-beam"><input type="checkbox" data-tps-beam="${esc(x.beam.id)}" data-tps="${esc(s.id)}"${s.beams.includes(x.beam.id) ? ' checked' : ''}> ${esc(x.beam.name || L('пучок', 'beam'))} <small>(${esc(kindText(x.kind))})</small></label>`)
+        .join('')}</div>`;
+    })
     .join('');
+  const matchedHint = Object.keys(s.matched ?? {}).length
+    ? `<p class="sub-hint">${esc(L('Смэтченный аппарат считается по модели образца: тесты пишутся на пучки образца и засчитываются для пар с тем же названием (в реестре и «Состоянии пучков» — общим столбцом). Что ускорители действительно совпадают, подтверждают измерения на них самих: PDD, профили и выходные факторы второго против первого, одинаковая калибровка. При расхождении подстраивают ускоритель, а не модель.', 'A matched machine is calculated with the reference machine’s model: tests are recorded on the reference beams and count for the pairs with the same name (a shared column in the registry and Beam status). That the linacs really match is confirmed by measurements on them: PDD, profiles and output factors of the second against the first, the same calibration. If they differ, the linac is tuned, not the model.'))} <small class="src">${esc(L('AAPM MPPG 5.b, разд. 5', 'AAPM MPPG 5.b, Sec. 5'))}</small></p>`
+    : '';
   const used = (algId) => (j.tpsChecks ?? []).filter((c) => c.tpsId === s.id && c.algId === algId).length;
   const algRows = s.algorithms
     .map((a) => `<tr>
@@ -171,6 +193,7 @@ function systemCardHtml(j, s, n) {
     <div class="actions"><button type="button" data-tps-act="alg-add" data-tps="${esc(s.id)}">${esc(L('Добавить алгоритм', 'Add an algorithm'))}</button></div>
     <h3 class="tps-h3">${esc(L('Пучки, которые считаются в этой системе', 'Beams calculated in this system'))}</h3>
     ${beamsHtml}
+    ${matchedHint}
     ${curvesHtml}
     <div class="actions">
       <button type="button" data-tps-go="registry" data-tps="${esc(s.id)}">${esc(L('Реестр тестов', 'Test registry'))} →</button>
@@ -245,7 +268,7 @@ function registryHtml(j) {
   const pbWarn = ALGORITHMS[c.alg.algo]?.hetero === false ? `<p class="jlink-st warn">${esc(L('Pencil Beam неприемлем для расчёта в неоднородной среде (лёгкое): MPPG 5.b, разд. 6.2, рек. 1. Тест 6.2 для него покажет ограничение модели — укажите это в отчёте.', 'Pencil Beam is unacceptable for calculation in heterogeneous media (lung): MPPG 5.b, Sec. 6.2, rec. 1. Test 6.2 will show the model limitation: state it in the report.'))}</p>` : '';
   const tables = reg.kinds
     .map((k) => `<h3 class="tps-h3">${esc(k.kind === 'electron' ? L('Электроны', 'Electrons') : L('Фотоны', 'Photons'))}</h3>
-      <div class="table-wrap"><table class="factors tps-reg"><thead><tr><th>${esc(L('Тест', 'Test'))}</th><th>${esc(L('Допуск', 'Tolerance'))}</th>${k.beams.map((b) => `<th class="v"><span class="nocase">${esc(b.beam.name || L('пучок', 'beam'))}</span></th>`).join('')}</tr></thead><tbody>${k.tests
+      <div class="table-wrap"><table class="factors tps-reg"><thead><tr><th>${esc(L('Тест', 'Test'))}</th><th>${esc(L('Допуск', 'Tolerance'))}</th>${k.beams.map((b) => `<th class="v"><span class="nocase">${esc(b.beam.name || L('пучок', 'beam'))}</span>${b.twins?.length ? `<small class="tps-twins" title="${esc(L(`смэтченные аппараты, одна модель: ${[b.machine, ...b.twins.map((t) => t.machine)].map((m) => machineLabel(j, m)).join(' = ')}`, `matched machines, one model: ${[b.machine, ...b.twins.map((t) => t.machine)].map((m) => machineLabel(j, m)).join(' = ')}`))}">${esc(machinesText(j, [b.machine, ...b.twins.map((t) => t.machine)]))}</small>` : ''}</th>`).join('')}</tr></thead><tbody>${k.tests
         .map((row) => `<tr><td>${howHtml(row.test, `<b>${esc(row.test.id)}</b> ${esc(row.test.title())}${row.test.mode === 'plan' ? ` <small class="muted">(${esc(L('лист «IMRT/VMAT»', 'IMRT/VMAT sheet'))})</small>` : ''}`) || `<b>${esc(row.test.id)}</b> ${esc(row.test.title())}`}</td><td class="tps-tol"><small>${esc(tolSummary(row.test))}</small></td>${row.cells
           .map((cell) => {
             const [cls, t] = (STATUS_CHIP[cell.status] ?? STATUS_CHIP.none)();
@@ -1733,6 +1756,15 @@ export function initTps() {
   root?.addEventListener('change', (e) => {
     const t = e.target;
     // поля карточки системы и алгоритмов — в журнал
+    if (t.dataset.tpsMatch) {
+      let res = null;
+      updateJournal((jj) => {
+        res = setMatched(jj, t.dataset.tps, t.dataset.tpsMatch, t.value);
+        return jj;
+      }, 'tps');
+      if (res?.error) status(res.error);
+      return;
+    }
     if (t.dataset.tpsBeam) {
       updateJournal((jj) => {
         setTpsBeam(jj, t.dataset.tps, t.dataset.tpsBeam, t.checked);

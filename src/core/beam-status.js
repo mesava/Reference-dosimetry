@@ -38,6 +38,7 @@ import { beamChart } from './journal-spc.js';
 import { platesPoints } from './plates.js';
 import { IMPORT_SOURCE } from './journal-import.js';
 import { PRODUCTS } from './tps-data.js';
+import { modelBeamOf, machineLabel } from './tps.js';
 
 const MPPG = 'AAPM MPPG 8.b (Krauss et al. 2023)';
 const MPPG5B = 'AAPM MPPG 5.b (Geurts et al. 2022)';
@@ -338,13 +339,19 @@ export function beamStatus(j, machineId, beamId, { today = localToday(), tolKey 
   // система планирования (с 0.95.0): последний плановый контроль (пересчёт опорных кривых, тест 9.1 MPPG 5.b) и срок;
   // версия системы в карточке изменилась после него — пересчитать (разд. 9: «following TPS system upgrades»)
   {
-    const systems = (j.tpsSystems ?? []).filter((t) => !isRetired(t) && (t.beams ?? []).includes(beamId));
+    // смэтченный аппарат (с 0.98.0): пучок считается по модели пучка образца — его проверки и засчитываются
+    const model = (t) => modelBeamOf(j, t, beamId);
+    const systems = (j.tpsSystems ?? []).filter((t) => !isRetired(t) && model(t));
     if (!systems.length) links.tps = { state: 'na', date: '', text: '' };
     else {
-      const checks = (j.tpsChecks ?? []).filter((c) => c.test === '9.1' && c.beamId === beamId && c.routine && systems.some((t) => t.id === c.tpsId));
+      const checks = (j.tpsChecks ?? []).filter((c) => c.test === '9.1' && c.routine && systems.some((t) => t.id === c.tpsId && c.beamId === model(t)));
       const last = checks.sort((a, b) => String(a.date).localeCompare(String(b.date))).at(-1) ?? null;
-      const name = (t) => `${t.name || PRODUCTS[t.product]?.name || L('СП', 'TPS')}${t.version ? ` ${t.version}` : ''}`;
-      const hasRef = systems.some((t) => (t.curves ?? []).some((c) => c.beamId === beamId));
+      const twin = (t) => {
+        const mb = model(t);
+        return mb !== beamId ? L(` (модель общая с ${machineLabel(j, beamOf(j, mb)?.machine)})`, ` (model shared with ${machineLabel(j, beamOf(j, mb)?.machine)})`) : '';
+      };
+      const name = (t) => `${t.name || PRODUCTS[t.product]?.name || L('СП', 'TPS')}${t.version ? ` ${t.version}` : ''}${twin(t)}`;
+      const hasRef = systems.some((t) => (t.curves ?? []).some((c) => c.beamId === model(t)));
       if (!last) links.tps = { state: 'none', date: '', text: hasRef ? L(`${systems.map(name).join(', ')}: опорные кривые есть, пересчётов нет`, `${systems.map(name).join(', ')}: reference curves stored, no recalculations`) : L(`${systems.map(name).join(', ')}: опорных кривых нет`, `${systems.map(name).join(', ')}: no reference curves`) };
       else {
         const t = systems.find((x) => x.id === last.tpsId);

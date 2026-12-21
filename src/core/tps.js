@@ -204,12 +204,85 @@ export function tpsCandidateBeams(j) {
   return out;
 }
 
-/** Пучки системы с видом (пучки, которых уже нет в журнале, пропускаются). */
+/**
+ * Смэтченные ускорители (с 0.98.0): аппарат B «смэтчен» с образцом A — в СП у них одна модель пучков, поэтому тесты
+ * пишутся на пучки A и засчитываются для пучков B с тем же названием и видом. Хранение: tps.matched[B] = A; цепочек нет
+ * (образец сам не смэтчен ни с кем). AAPM MPPG 5.b, разд. 5: «matched or “twinned” systems» — при расхождении с моделью
+ * подстраивают ускоритель.
+ */
+const beamNameKey = (b) => String(b?.name ?? '').toLowerCase().replace(/\s+/g, '').replace(/мэв/g, 'mev').replace(/мв/g, 'mv').replace(/бвф/g, 'fff');
+/** Название аппарата; одинаковые названия различаются заводским номером. */
+export function machineLabel(j, m) {
+  const name = String(m?.name ?? '').trim() || L('аппарат без названия', 'unnamed machine');
+  const same = (j?.machines ?? []).filter((x) => (String(x.name ?? '').trim() || L('аппарат без названия', 'unnamed machine')) === name);
+  return same.length > 1 && String(m?.serial ?? '').trim() ? `${name} (${L('№', 'No.')} ${String(m.serial).trim()})` : same.length > 1 ? `${name} (${same.indexOf(m) + 1})` : name;
+}
+/** Аппараты через « = »; одинаковые названия — коротко, заводскими номерами («№ 1 = № 2»). */
+export function machinesText(j, list) {
+  const names = new Set(list.map((m) => String(m?.name ?? '').trim()));
+  if (list.length > 1 && names.size === 1 && list.every((m) => String(m?.serial ?? '').trim())) return list.map((m) => `${L('№', 'No.')} ${String(m.serial).trim()}`).join(' = ');
+  return list.map((m) => machineLabel(j, m)).join(' = ');
+}
+/** Образец, с которым смэтчен аппарат (id) в системе, или ''. */
+export const matchedRef = (tps, machineId) => tps?.matched?.[machineId] ?? '';
+/**
+ * Смэтчить аппарат machineId с образцом refId ('' — снять). Пучки аппарата снимаются с системы (их считает модель
+ * образца); аппараты, смэтченные с machineId, переходят на refId (без цепочек).
+ */
+export function setMatched(j, tpsId, machineId, refId) {
+  const s = tpsOf(j, tpsId);
+  if (!s) return { error: L('Система не найдена.', 'System not found.') };
+  s.matched = { ...(s.matched ?? {}) };
+  const ref = String(refId ?? '');
+  if (!ref) {
+    delete s.matched[machineId];
+    return { ok: true };
+  }
+  const root = s.matched[ref] || ref;
+  if (root === machineId) return { error: L('Аппарат не может быть смэтчен сам с собой.', 'A machine cannot be matched with itself.') };
+  if (!(j.machines ?? []).some((m) => m.id === root)) return { error: L('Аппарат-образец не найден.', 'Reference machine not found.') };
+  s.matched[machineId] = root;
+  for (const [k, v] of Object.entries(s.matched)) if (v === machineId) s.matched[k] = root;
+  const own = new Set((j.machines ?? []).find((m) => m.id === machineId)?.beams?.map((b) => b.id) ?? []);
+  s.beams = s.beams.filter((id) => !own.has(id));
+  return { ok: true };
+}
+/**
+ * Пары пучков смэтченного аппарата: [{ beam, kind, ref }] — ref ({ machine, beam }) — пучок образца с тем же названием и
+ * видом, отмеченный в системе; null — пары нет (такой пучок у образца не отмечен или его нет).
+ */
+export function matchPairs(j, tps, machineId) {
+  const refId = matchedRef(tps, machineId);
+  const m = (j.machines ?? []).find((x) => x.id === machineId);
+  if (!refId || !m) return [];
+  const ref = (j.machines ?? []).find((x) => x.id === refId);
+  return tpsCandidateBeams(j)
+    .filter((x) => x.machine.id === machineId)
+    .map((x) => {
+      const rb = (ref?.beams ?? []).find((b) => (tps.beams ?? []).includes(b.id) && beamKind(b) === x.kind && beamNameKey(b) === beamNameKey(x.beam));
+      return { beam: x.beam, kind: x.kind, ref: rb ? { machine: ref, beam: rb } : null };
+    });
+}
+/** Пучки смэтченных аппаратов, которые считаются по модели пучка beamId образца: [{ machine, beam }]. */
+export function twinsOf(j, tps, beamId) {
+  const out = [];
+  for (const mId of Object.keys(tps?.matched ?? {})) for (const p of matchPairs(j, tps, mId)) if (p.ref?.beam.id === beamId) out.push({ machine: (j.machines ?? []).find((x) => x.id === mId), beam: p.beam });
+  return out;
+}
+/** Пучок модели, по которому система считает пучок beamId: сам beamId, пучок образца (смэтченный аппарат) или ''. */
+export function modelBeamOf(j, tps, beamId) {
+  if ((tps?.beams ?? []).includes(beamId)) return beamId;
+  const f = beamOf(j, beamId);
+  if (!f || !matchedRef(tps, f.machine.id)) return '';
+  return matchPairs(j, tps, f.machine.id).find((p) => p.beam.id === beamId)?.ref?.beam.id ?? '';
+}
+
+/** Пучки системы с видом (пучки, которых уже нет в журнале, пропускаются); twins — пучки смэтченных аппаратов. */
 export function tpsBeams(j, tps) {
   const out = [];
   for (const id of tps?.beams ?? []) {
     const f = beamOf(j, id);
-    if (f) out.push({ ...f, kind: beamKind(f.beam) });
+    if (f) out.push({ ...f, kind: beamKind(f.beam), twins: twinsOf(j, tps, id) });
   }
   return out;
 }

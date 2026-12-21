@@ -2,7 +2,7 @@
 // прил. A (core/tps-report.js) — форма организационных пунктов, ограничений и решения (в журнал, у системы) и сам
 // отчёт для печати и подписи.
 import { L } from '../core/i18n.js';
-import { REGIONS, algoText, tpsText, productText, checkStatus } from '../core/tps.js';
+import { REGIONS, algoText, tpsText, productText, checkStatus, machineLabel } from '../core/tps.js';
 import { REPORT_ITEMS, REPORT_DECISIONS, tpsReport } from '../core/tps-report.js';
 import { TECDOC_CASES } from '../core/tps-tecdoc.js';
 import { esc, fmt, today, versionText } from './common.js';
@@ -57,7 +57,7 @@ export function reportBodyHtml(j, rep) {
     <tr><th>${esc(L('Система планирования', 'Planning system'))}</th><td>${esc(`${tpsText(tps)} — ${productText(tps.product)}`)}</td></tr>
     <tr><th>${esc(L('В работе с', 'In use since'))}</th><td>${esc(tps.since ? fmtDate(tps.since) : '—')}</td></tr>
     <tr><th>${esc(L('Алгоритмы', 'Algorithms'))}</th><td>${esc(tps.algorithms.map((a) => `${algoText(a)}${a.version ? ` ${a.version}` : ''}${a.grid ? `, ${L('сетка', 'grid')} ${a.grid} ${L('мм', 'mm')}` : ''}`).join('; ') || '—')}</td></tr>
-    <tr><th>${esc(L('Пучки', 'Beams'))}</th><td>${esc(beamsAll.map((b) => `${b.beam.name || '—'} (${b.machine.name || '—'})`).join('; ') || '—')}</td></tr>
+    <tr><th>${esc(L('Пучки', 'Beams'))}</th><td>${esc(beamsAll.map((b) => `${b.beam.name || '—'} (${[b.machine, ...(b.twins ?? []).map((t) => t.machine)].map((m) => machineLabel(j, m)).join(' = ')})`).join('; ') || '—')}</td></tr>
     <tr><th>${esc(L('Дата отчёта', 'Report date'))}</th><td>${esc(fmtDate(r.date || today()))}</td></tr></tbody></table>`;
   const items = `<table class="factors"><thead><tr><th>№</th><th>${esc(L('Задача', 'Objective'))}</th><th>${esc(L('Выполнено', 'Done'))}</th><th>${esc(L('Примечание', 'Notes'))}</th></tr></thead><tbody>${REPORT_ITEMS.map((i) => {
     const v = r.items[i.id];
