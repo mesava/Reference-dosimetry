@@ -191,14 +191,20 @@ export function setTpsBeam(j, tpsId, beamId, on) {
   if (on) s.beams.push(beamId);
 }
 
-/** Пучки журнала, которые можно связать с СП: фотоны и электроны ускорителей (в работе). */
-export function tpsCandidateBeams(j) {
+/**
+ * Пучки журнала, которые можно связать с СП: фотоны и электроны ускорителей (в работе). keep — id пучков, которые
+ * показываются и выведенными из работы («используется в измерениях» снят), с отметкой retired: так в карточке системы
+ * виден выведенный пучок, который в ней уже отмечен и потому остаётся в реестре и отчёте (с 0.98.1).
+ */
+export function tpsCandidateBeams(j, { keep = [] } = {}) {
   const out = [];
   for (const m of j.machines ?? []) {
     if (m.kind === 'kv' || m.kind === 'brachy') continue;
     for (const b of m.beams ?? []) {
       const kind = beamKind(b);
-      if ((kind === 'photon' || kind === 'electron') && b.active !== false) out.push({ machine: m, beam: b, kind });
+      if (kind !== 'photon' && kind !== 'electron') continue;
+      if (b.active !== false) out.push({ machine: m, beam: b, kind });
+      else if (keep.includes(b.id)) out.push({ machine: m, beam: b, kind, retired: true });
     }
   }
   return out;

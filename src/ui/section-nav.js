@@ -26,6 +26,8 @@ const escHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<':
 const numberOf = (sec) => sec.querySelector('.step-no')?.textContent.trim() ?? '';
 
 const visible = (el) => el.offsetParent !== null || el.getClientRects().length > 0;
+/** Элемент внутри свёрнутого блока details (не в его заголовке). */
+const inClosedDetails = (el) => !!el.closest('details:not([open])') && !el.closest('summary');
 
 /**
  * Состояние раздела по форме: ошибка / предупреждение (подсвеченные поля и выводы), заполнен, пуст.
@@ -40,9 +42,12 @@ function stateOf(sec) {
   if (flagged('flag-warn')) return 'warn';
   const fields = [...sec.querySelectorAll('input[type="text"], input[type="date"], textarea')].filter(visible);
   if (fields.some((f) => f.value.trim() !== '')) return 'done';
-  if (!fields.length) {
-    const choices = [...sec.querySelectorAll('select, input[type="radio"]')].filter(visible);
-    const checks = [...sec.querySelectorAll('input[type="checkbox"]')].filter(visible);
+  // пустые поля в свёрнутом блоке (details) раздел «незаполненным» не делают: например, перенос записей из Excel под
+  // списком записей журнала (с 0.98.1; заполненные поля там по-прежнему делают раздел «заполненным»)
+  const shown = (els) => els.filter((el) => visible(el) && !inClosedDetails(el));
+  if (!shown(fields).length) {
+    const choices = shown([...sec.querySelectorAll('select, input[type="radio"]')]);
+    const checks = shown([...sec.querySelectorAll('input[type="checkbox"]')]);
     if (choices.length) return 'done';
     if (checks.length) return checks.some((c) => c.checked) ? 'done' : 'off';
     if (!sec.hasAttribute('data-optional')) return 'output';

@@ -14,6 +14,9 @@ import {
   chamberMissing, electrometerMissing, chamberUses, photonCapable, electronCapable, electronChamberForm, beamKind, cobaltCapable, cobaltChamberForm, myChambersToJournal, orgText, withChamberLength,
   CAL_GEO_KEYS, machineCalGeo, calGeoKey, calGeoText, syncCalGeo, chamberUse, chamberUseSet, kvChamberInModes, dueStatus, chamberDueDates, certText, STAFF_DEFAULTS,
   isRetired, activeOnly,
+  beamRecords,
+  machineRecords,
+  dropTpsLinks,
 } from '../core/journal.js';
 import { certMeta, certHistory, certFilled, certIgnored, isIsoDate, archiveCert, restoreCert, removeCert } from '../core/chamber-certs.js';
 import {
@@ -558,7 +561,8 @@ function brachySourceBlock(j, m, s, cur) {
 function brachyMachineCard(j, m) {
   const k = 'machine';
   const cur = sourceOn(m, today());
-  const hasRecords = (j.brachyRecords ?? []).some((r) => r.machineId === m.id);
+  const mrecs = machineRecords(j, m.id);
+  const hasRecords = mrecs.length > 0;
   return `<div class="jcard jbr" data-card="machine:${esc(m.id)}">
     <div class="jcard-head"><b>${esc(m.name || L('Новый афтерлоадер', 'New afterloader'))}</b><span class="chips"><span class="chip none">${esc(L('афтерлоадер', 'afterloader'))}</span></span></div>
     <div class="grid">
@@ -571,7 +575,7 @@ function brachyMachineCard(j, m) {
     <div class="row-tools eq-add-row"><button type="button" class="link-btn" data-add-brachysrc="${esc(m.id)}"><span aria-hidden="true">+</span> ${esc(L('Добавить источник', 'Add a source'))}</button></div>
     <div class="jbeams">${[...m.sources].reverse().map((s) => brachySourceBlock(j, m, s, cur)).join('') || `<p class="sub-hint">${esc(L('Источников пока нет.', 'No sources yet.'))}</p>`}</div>
     <div class="row-tools">
-      <button type="button" class="link-btn danger" data-del="machine:${esc(m.id)}"${hasRecords ? ` disabled title="${esc(L('У аппарата есть записи в журнале', 'The machine has records in the journal'))}"` : ''}>${esc(L('Удалить аппарат', 'Delete machine'))}</button>
+      <button type="button" class="link-btn danger" data-del="machine:${esc(m.id)}"${hasRecords ? ` disabled title="${esc(L(`У аппарата есть записи в журнале: ${mrecs.join(', ')}`, `The machine has records in the journal: ${mrecs.join(', ')}`))}"` : ''}>${esc(L('Удалить аппарат', 'Delete machine'))}</button>
     </div>
   </div>`;
 }
@@ -691,7 +695,8 @@ function beamCard(j, m, b) {
   const k = 'beam';
   const id = b.id;
   const f = b.form || {};
-  const used = j.sessions.some((s) => s.beams.some((x) => x.beamId === id)) || (j.plateChecks || []).some((p) => p.beamId === id);
+  const recs = beamRecords(j, id);
+  const used = recs.length > 0;
   const sub = {
     photon: L('как в протоколе; «FFF» или «БВФ» в названии ставит отметку сам', 'as in the report; "FFF" in the name sets the checkbox'),
     electron: L('как в протоколе; энергия — по названию', 'as in the report; the energy is taken from the name'),
@@ -705,7 +710,7 @@ function beamCard(j, m, b) {
     </div>
     <div class="row-tools">
       <button type="button" class="link-btn" data-edit-tab="${esc(m.id)}:${esc(id)}">${esc(L(`Настройки пучка — во вкладке ${TAB_OF[kind]()}`, `Beam settings: in the ${TAB_OF[kind]()} tab`))}</button>
-      <button type="button" class="link-btn danger" data-del="beam:${esc(m.id)}:${esc(id)}"${used ? ` disabled title="${esc(L('Пучок есть в записях журнала: снимите «используется в измерениях», чтобы убрать его из списка пучков вкладок', 'The beam is in journal records: clear "used in measurements" to remove it from the beam list of the tabs'))}"` : ''}>${esc(L('Удалить пучок', 'Delete beam'))}</button>
+      <button type="button" class="link-btn danger" data-del="beam:${esc(m.id)}:${esc(id)}"${used ? ` disabled title="${esc(L(`Пучок есть в записях журнала (${recs.join(', ')}): снимите «используется в измерениях», чтобы убрать его из списка пучков вкладок`, `The beam is in journal records (${recs.join(', ')}): clear "used in measurements" to remove it from the beam list of the tabs`))}"` : ''}>${esc(L('Удалить пучок', 'Delete beam'))}</button>
     </div>
   </div>`;
 }
@@ -811,7 +816,8 @@ function kvPlatesText(m) {
 function kvMachineCard(j, m) {
   const k = 'machine';
   const checks = kvMachineChecks(m, j);
-  const hasSessions = j.sessions.some((s) => s.machineId === m.id) || (j.kvRecords ?? []).some((r) => r.machineId === m.id);
+  const mrecs = machineRecords(j, m.id);
+  const hasSessions = mrecs.length > 0;
   return `<div class="jcard jkv" data-card="machine:${esc(m.id)}">
     <div class="jcard-head"><b>${esc(m.name || L('Новый рентгенотерапевтический аппарат', 'New x-ray therapy unit'))}</b><span class="chips">${kvChip(checks)}<span class="chip none">${esc(L('рентгенотерапевтический аппарат', 'x-ray therapy unit'))}</span></span></div>
     <div class="grid">
@@ -840,7 +846,7 @@ function kvMachineCard(j, m) {
     <p class="sub-hint jkv-plates">${richText(kvPlatesText(m))}</p>
     <p class="sub-hint">${esc(L('Новый режим копирует диапазон, камеру и аппликаторы последнего. Во вкладке «kV-рентген» аппарат выбирается на листе «Аппарат и режимы»: отмеченные режимы подставляются с камерой, её kV-сертификатом, электрометром и аппликаторами и там только показываются; измеренный СПО возвращается сюда кнопкой «Сохранить измеренное в Оборудование».', 'A new mode copies the range, chamber and applicators of the last one. In the kV x-rays tab the unit is selected on the Machine and modes sheet: the ticked modes are filled in with the chamber, its kV certificate, the electrometer and the applicators and are only shown there; the measured HVL comes back here with “Save the measured data to Equipment”.'))}</p>
     <div class="row-tools">
-      <button type="button" class="link-btn danger" data-del="machine:${esc(m.id)}"${hasSessions ? ` disabled title="${esc(L('У аппарата есть записи в журнале', 'The machine has records in the journal'))}"` : ''}>${esc(L('Удалить аппарат', 'Delete machine'))}</button>
+      <button type="button" class="link-btn danger" data-del="machine:${esc(m.id)}"${hasSessions ? ` disabled title="${esc(L(`У аппарата есть записи в журнале: ${mrecs.join(', ')}`, `The machine has records in the journal: ${mrecs.join(', ')}`))}"` : ''}>${esc(L('Удалить аппарат', 'Delete machine'))}</button>
     </div>
   </div>`;
 }
@@ -851,7 +857,8 @@ function machineCard(j, m) {
   // тип аппарата задаётся кнопкой добавления и не меняется (с 0.52.3 выбора «Тип» в карточке нет): ускоритель —
   // пучки фотонов и электронов, аппарат ⁶⁰Co — пучки ⁶⁰Co; тип виден в заголовке карточки и на ярлыке
   const k = 'machine';
-  const hasSessions = j.sessions.some((s) => s.machineId === m.id) || (j.plateChecks || []).some((p) => p.machineId === m.id);
+  const mrecs = machineRecords(j, m.id);
+  const hasSessions = mrecs.length > 0;
   const cobalt = m.kind === 'cobalt';
   const has = (kind) => m.beams.some((b) => beamKind(b) === kind);
   // у ускорителя — пучки фотонов и электронов, у аппарата ⁶⁰Co — пучки ⁶⁰Co (установки); чужие пучки видны, если есть
@@ -887,7 +894,7 @@ function machineCard(j, m) {
     </div>` : ''}
     ${cobalt ? '' : coSection}
     <div class="row-tools">
-      <button type="button" class="link-btn danger" data-del="machine:${esc(m.id)}"${hasSessions ? ` disabled title="${esc(L('У аппарата есть записи в журнале', 'The machine has records in the journal'))}"` : ''}>${esc(L('Удалить аппарат', 'Delete machine'))}</button>
+      <button type="button" class="link-btn danger" data-del="machine:${esc(m.id)}"${hasSessions ? ` disabled title="${esc(L(`У аппарата есть записи в журнале: ${mrecs.join(', ')}`, `The machine has records in the journal: ${mrecs.join(', ')}`))}"` : ''}>${esc(L('Удалить аппарат', 'Delete machine'))}</button>
     </div>
   </div>`;
 }
@@ -1491,6 +1498,12 @@ function remove(what) {
       return;
     }
   }
+  // пучок и аппарат с записями не удаляются (кнопка у них выключена; проверка — на случай устаревшей отрисовки)
+  const recs = kind === 'beam' ? beamRecords(j0, b) : kind === 'machine' ? machineRecords(j0, a) : [];
+  if (recs.length) {
+    setStatus(L(`Не удалено: есть записи в журнале (${recs.join(', ')}).`, `Not deleted: there are journal records (${recs.join(', ')}).`));
+    return;
+  }
   updateJournal((j) => {
     // прежняя привязка к пучку (журналы до 0.21.0) — только подсказка «чем мерили», при удалении снимается
     if (kind === 'chamber' || kind === 'electrometer') {
@@ -1517,12 +1530,14 @@ function remove(what) {
     else if (kind === 'machine') {
       // открывается соседний аппарат: следующий, иначе предыдущий
       const i = j.machines.findIndex((x) => x.id === a);
+      dropTpsLinks(j, { beamIds: (j.machines.find((x) => x.id === a)?.beams ?? []).map((x) => x.id), machineId: a });
       j.machines = j.machines.filter((x) => x.id !== a);
       setSheet('machine', j.machines[Math.min(i, j.machines.length - 1)]?.id ?? '');
     }
     else if (kind === 'beam') {
       const m = j.machines.find((x) => x.id === a);
       if (m) m.beams = m.beams.filter((x) => x.id !== b);
+      dropTpsLinks(j, { beamIds: [b] });
     } else if (kind === 'kvapp') {
       const m = j.machines.find((x) => x.id === a);
       if (m) {

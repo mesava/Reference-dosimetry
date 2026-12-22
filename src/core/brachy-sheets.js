@@ -4,7 +4,7 @@
 import { L } from './i18n.js';
 import { parseNumber, isBlank, pressureToKPa, PRESSURE_UNITS, ru } from './units.js';
 import { temperaturePressure } from './common.js';
-import { HALF_LIVES, KSM_SOURCES, STABILITY_TOL, WELL_REPEAT, GL_R_IR, GL_R_CO, GL_TABLE, GL_REF, PHANTOM_CO60, PHANTOM_CO60_LITERATURE, PHANTOM_IR_LITERATURE, APPLICATOR_KA_STEEL, DOSE_SOURCES, UBRICH_KTOT_DW1, UBRICH_KTOT_DW1_REF } from './brachy-data.js';
+import { HALF_LIVES, KSM_SOURCES, STABILITY_TOL, WELL_REPEAT, GL_R_IR, GL_R_CO, GL_TABLE, GL_REF, PHANTOM_CO60, PHANTOM_CO60_LITERATURE, PHANTOM_IR_LITERATURE, DOSE_SOURCES, UBRICH_KTOT_DW1, UBRICH_KTOT_DW1_REF } from './brachy-data.js';
 import {
   halfLifeDays,
   kDec,
@@ -38,6 +38,11 @@ import {
   geometryLineAt,
   geometryLine,
   interpTable,
+  phantomReading,
+  phantomStrength,
+  phantomOwnFactor,
+  applicatorKaSteel,
+  apparentActivityGBq,
 } from './brachy.js';
 import { hebdF, HEBD_F } from './brachy-hebd-f.js';
 
@@ -505,7 +510,7 @@ export function computeBrachyWell(input, { offsetMin = 0 } = {}) {
   // кажущаяся активность — только справочно (TRS-492, прил. I)
   const NAA = parseNumber(f.w_NAA);
   if (NAA > 0) out.A = (amps * kTP * kl.value * kElec * kPol * kS * NAA) / 1e9;
-  else if (cert.gammaUperGBq > 0) out.A = r.U / cert.gammaUperGBq;
+  else if (cert.gammaUperGBq > 0) out.A = apparentActivityGBq(r.U, cert.gammaUperGBq);
   out.Uref = cert.ok && Number.isFinite(tMeas) ? r.U * kDec(tMeas, cert.tCert, cert.half) : NaN;
   out.compare = certCompare(cert, tMeas, r.U, add);
   if (cert.ok && !Number.isFinite(tMeas) && Number.isFinite(cert.U)) add('warn', L('Не указана дата измерения: сравнение с сертификатом невозможно.', 'The measurement date is not given: no comparison with the certificate.'), null, 'w_date');
@@ -525,7 +530,7 @@ export function phantomVariants({ nuclide, calib, kzpChamber, kzpOwn, kQ = 1, ka
   if (Number.isFinite(kzp)) {
     const c = phantomFactor({ calib, kzp, kQ, nuclide });
     list.push({ id: 'dgmp', label: ir ? L('DIN 6809-2 / DGMP 13 / руководство PTW', 'DIN 6809-2 / DGMP 13 / PTW manual') : L('DIN 6809-2, постоянные ⁶⁰Co по Azhari', 'DIN 6809-2, ⁶⁰Co constants per Azhari'), factor: c, kA: 1, kzp, note: kzpNote, ref: ir ? `${REF.dgmp13}, ур. (13)–(16); ${REF.ptw9193}` : `${REF.azhari}, табл. 2` });
-    const kaSteel = APPLICATOR_KA_STEEL[nuclide];
+    const kaSteel = applicatorKaSteel(nuclide);
     if (kaSteel) list.push({ id: 'dgmp-ka', label: L('то же со стальным аппликатором (k_A, Azhari)', 'same with a steel applicator (k_A, Azhari)'), factor: c, kA: kaSteel, kzp, note: kzpNote, ref: `${REF.azhari}, табл. 2` });
     if (ka > 0 && ka !== 1 && ka !== kaSteel) list.push({ id: 'dgmp-own-ka', label: L('то же со своим k_A', 'same with own k_A'), factor: c, kA: ka, kzp, note: kzpNote, ref: null });
   }
@@ -688,7 +693,7 @@ export function computeBrachyPhantom(input, { offsetMin = 0 } = {}) {
   }
   const kElec = isBlank(f.p_kelec) ? 1 : parseNumber(f.p_kelec);
   const kQ = isBlank(f.p_kQ) ? 1 : parseNumber(f.p_kQ);
-  const rate = meanCorr * kPol * kS * kElec * (60 / tau); // нКл/ч
+  const rate = phantomReading({ readings: [meanCorr], tauMin: tau, kPol, kS, kElec }).rate; // нКл/ч
   out.factors = { kPol, kS, kElec, kQ, tau, transit };
   out.rate = rate;
   const N = N0 * PHANTOM_N_UNITS[f.p_N_unit].toBase; // Гр/нКл или Р/нКл
@@ -702,16 +707,16 @@ export function computeBrachyPhantom(input, { offsetMin = 0 } = {}) {
   if (ir && !Number.isFinite(kzpOwn) && kc.error) add('warn', L(`k_zp: ${kc.error}.`, `k_zp: ${kc.error}.`), `${REF.dgmp13}, табл. 2.1`, 'p_kzp');
   if (ir && kc.approx && !Number.isFinite(kzpOwn)) add('warn', L(`Для этой камеры в DGMP 13 данных нет: k_V взят у ${kc.dgmp} — полость близка по размерам (приближённо). Точнее — свой k_tot сличением с колодезной камерой.`, `DGMP 13 has no data for this chamber: k_V is taken from ${kc.dgmp}, whose cavity is similar in size (approximate). Your own k_tot from comparison with the well-type chamber is more accurate.`), `${REF.dgmp13}, табл. 2.1–2.2`, 'p_model');
   else if (ir && kc.dgmp && !Number.isFinite(kzpOwn) && kc.dgmp !== 'M23332') add('info', L(`Камера → ${kc.dgmp} в DGMP 13: k_V = ${ru(kc.kV, 4)}, k_zp = 1,187·${ru(kc.kV, 4)}/1,0037 = ${ru(kc.kzp, 4)}.`, `Chamber → ${kc.dgmp} in DGMP 13: k_V = ${kc.kV.toFixed(4)}, k_zp = 1.187·${kc.kV.toFixed(4)}/1.0037 = ${kc.kzp.toFixed(4)}.`), `${REF.dgmp13}, ур. (13), сноска 4, табл. 2.1`, 'p_model');
-  const ka = f.p_ka === 'steel' ? APPLICATOR_KA_STEEL[f.nuclide] : f.p_ka === 'manual' ? parseNumber(f.p_ka_value) : 1;
+  const ka = f.p_ka === 'steel' ? applicatorKaSteel(f.nuclide) : f.p_ka === 'manual' ? parseNumber(f.p_ka_value) : 1;
   const ktotOwn = parseNumber(f.p_ktot);
   const vars = phantomVariants({ nuclide: f.nuclide, calib: f.p_calib, kzpChamber: kc.kzp, kzpOwn, kQ, ka, ktotOwn });
   out.variants = vars.map((v) => {
-    const mGyh = v.factor * N * rate * v.kA * 1e3;
-    return { ...v, mGyh, U: mGyh * 1e3 };
+    const st = phantomStrength({ N: N0, nUnit: f.p_N_unit, rate, kTot: v.factor, kA: v.kA });
+    return { ...v, mGyh: st.mGyh, U: st.U };
   });
   // свой k_tot по колодезной камере на то же время (N_w)
   const wellK = parseNumber(f.p_wellK);
-  if (wellK > 0) out.ktotFromWell = wellK / 1e3 / (N * rate);
+  if (wellK > 0) out.ktotFromWell = phantomOwnFactor({ wellMGyh: wellK, N: N0, nUnit: f.p_N_unit, rate }).kTot;
 
   const tMeas = readMeasTime(f, 'p_', add, offsetMin);
   out.tMeas = tMeas;
@@ -732,7 +737,7 @@ export function computeBrachyPhantom(input, { offsetMin = 0 } = {}) {
   out.ok = Number.isFinite(main.mGyh);
   out.mGyh = main.mGyh;
   out.U = main.U;
-  if (cert.gammaUperGBq > 0) out.A = main.U / cert.gammaUperGBq;
+  if (cert.gammaUperGBq > 0) out.A = apparentActivityGBq(main.U, cert.gammaUperGBq);
   out.compare = certCompare(cert, tMeas, main.U, add);
   if (cert.ok && !Number.isFinite(tMeas)) add('warn', L('Не указана дата измерения: сравнение с сертификатом невозможно.', 'The measurement date is not given: no comparison with the certificate.'), null, 'p_date');
   return out;

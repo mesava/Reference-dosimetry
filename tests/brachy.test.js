@@ -16,6 +16,8 @@ import {
   GL_TABLE,
   GL_R_IR,
   GL_R_CO,
+  STABILITY_TOL,
+  PHANTOM_DOSE_RATE_FACTOR,
 } from '../src/core/brachy-data.js';
 import {
   kDec,
@@ -31,16 +33,12 @@ import {
   kLeak,
   ksmLookup,
   wellStrength,
-  wellCalibration,
   crossCalibrate,
-  stabilityCheck,
-  computeWell,
   phantomKzp,
   phantomFactor,
   phantomReading,
   phantomStrength,
   phantomOwnFactor,
-  phantomDoseRate,
   applicatorKaSteel,
   geometryLine,
   tg43Transverse,
@@ -190,8 +188,7 @@ test('Показание, утечка (0,1 %), стабильность (±0,5 
   const k = kLeak(100, 0.5);
   near(k.value, 0.995, 1e-12);
   assert.equal(k.ignored, false);
-  assert.equal(stabilityCheck(100.4, 100).ok, true);
-  assert.equal(stabilityCheck(100.6, 100).ok, false);
+  assert.equal(STABILITY_TOL, 0.5);
 });
 
 test('Колодезная камера (N в Гр·м²·ч⁻¹·А⁻¹, как в сертификате PTW): прямой и обратный расчёт', () => {
@@ -202,38 +199,29 @@ test('Колодезная камера (N в Гр·м²·ч⁻¹·А⁻¹, ка
   const ks = 3 / (4 - 1.002);
   const amps = (40000e-6 / kd) / N / kTP / ks;
   const tRef = Date.UTC(2026, 9, 20, 5);
-  const r = computeWell({
-    readings: [amps * 1e9 * 0.9999, amps * 1e9, amps * 1e9 * 1.0001],
-    unit: 'nA',
-    N,
-    nUnit: 'Gy·m2/(h·A)',
-    T: 22,
-    P: 99,
-    ks: { m1: 100.2, m2: 100 },
-    tMeas: tRef + 10 * DAY,
-    tRef,
-    halfDays: 73.827,
-    cert: { U: 40000 * 1.02, type: 'hdr' },
-  });
-  near(r.U, 40000, 1e-6);
-  near(r.mGyh, 40, 1e-9);
-  near(r.Umeas, 40000 / kd, 1e-6);
-  assert.equal(r.messages.filter((m) => m.level === 'error').length, 0);
-  near(r.compare.dev, (1 / 1.02 - 1) * 100, 1e-9);
-  assert.equal(r.compare.level, 'ok');
-  // ур. (23): калибровочный коэффициент по источнику известной силы возвращает N
-  rel(wellCalibration({ U: 40000, amps: amps * kTP * ks, kDec: kd }), N, 1e-12);
+  // прямой расчёт (ур. (25)): средний ток серии, k_TP, k_s, приведение к t_ref (k_dec)
+  const mean = (amps * 1e9 * 0.9999 + amps * 1e9 + amps * 1e9 * 1.0001) / 3;
+  const ksR = ksWell({ m1: 100.2, m2: 100 });
+  near(ksR.value, ks, 1e-12);
+  const at = wellStrength({ N, nUnit: 'Gy·m2/(h·A)', amps: readingToAmps({ value: mean, unit: 'nA' }).amps, kTP, kS: ksR.value, kDec: kd });
+  near(at.U, 40000, 1e-6);
+  near(at.mGyh, 40, 1e-9);
+  near(at.U / kd, 40000 / kd, 1e-6);
+  const cmp = compareCertificate({ measured: at.U, certificate: 40000 * 1.02, type: 'hdr' });
+  near(cmp.dev, (1 / 1.02 - 1) * 100, 1e-9);
+  assert.equal(cmp.level, 'ok');
+  // ур. (23): обратный расчёт — калибровочный коэффициент по источнику известной силы возвращает N
+  rel((40000 * 1e-6) / (amps * kTP * ks * kd), N, 1e-12);
   // ⁶⁰Co по строке сертификата GK60M21: те же поправки, другой N
   const co = wellStrength({ N: 1.201e6, amps: 20e-9 });
   near(co.mGyh, 1.201e6 * 20e-9 * 1e3, 1e-12);
   // U/нА: 1 U/нА = 10³ Гр·м²·ч⁻¹·А⁻¹
   near(wellStrength({ N: 1, nUnit: 'U/nA', amps: 1e-9 }).U, 1, 1e-12);
-  // утечка 0,5 % и нет данных k_sm — замечания
-  const w = computeWell({ readings: [50], unit: 'nA', leak: 0.25, N, kSm: { sm: 'irm-tii192', sm0: 'gi192m11' } });
-  near(w.factors.kLeak, 0.995, 1e-12);
-  assert.ok(w.messages.some((m) => m.level === 'warn'));
-  assert.ok(w.messages.some((m) => /8\.3/.test(m.ref ?? '')));
-  assert.equal(computeWell({ readings: [], unit: 'nA', N }).messages[0].level, 'error');
+  // утечка 0,5 % учитывается, нет данных k_sm для пары моделей — k_sm = 1 с добавкой к неопределённости (разд. 8.3)
+  near(kLeak(50, 0.25).value, 0.995, 1e-12);
+  const ksm = ksmLookup('irm-tii192', 'gi192m11');
+  assert.equal(ksm.inTable, false);
+  assert.equal(ksm.value, 1);
 });
 
 test('TRS-492, разд. 8.6.2: сравнение с сертификатом — HDR 3/5 %, LDR 5 % и не меньше 5 зёрен', () => {
@@ -256,8 +244,9 @@ test('Руководство PTW 9193: множители 0,0666 (N_s), 0,00684 
   near(phantomFactor({ calib: 'Ns', kzp: PHANTOM_KZP_IR }) * 1e3, PTW_MANUAL_FACTORS.Ns, 5e-5);
   near(phantomFactor({ calib: 'Nw', kzp: PHANTOM_KZP_IR }), PTW_MANUAL_FACTORS.Nw, 5e-6);
   near(phantomFactor({ calib: 'Na', kzp: PHANTOM_KZP_IR }), PTW_MANUAL_FACTORS.Na, 5e-6);
-  near(phantomDoseRate(4), 0.974, 5e-4);
-  assert.ok(Number.isNaN(phantomDoseRate(4, 'Co-60')));
+  // ур. (15): Ḋ_w (сГр/мин) = 0,2435 · K̇ (мГр/ч) — то же, что Ḋ_w = N_w·Ṁ листа «Фантом» (1/(600·c_Nw)); 4 мГр/ч → 0,974 сГр/мин
+  near(1 / (600 * phantomFactor({ calib: 'Nw', kzp: PHANTOM_KZP_IR })), PHANTOM_DOSE_RATE_FACTOR, 5e-4);
+  near(PHANTOM_DOSE_RATE_FACTOR * 4, 0.974, 5e-4);
 });
 
 test('DGMP 13, ур. (13), сноска 4, табл. 2.1: k_zp по камере; k_ges совпадает с Ubrich 2012, табл. 2.2', () => {

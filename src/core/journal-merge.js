@@ -112,6 +112,7 @@ const PART = {
   sessions: () => L('запись журнала', 'journal record'),
   plateChecks: () => L('проверка в пластинах', 'plate check'),
   kvRecords: () => L('запись kV', 'kV record'),
+  brachyRecords: () => L('запись брахитерапии', 'brachytherapy record'),
   sourceChecks: () => L('проверка контрольным источником', 'check-source check'),
   scanChecks: () => L('измерение PDD или профиля', 'PDD or profile measurement'),
   ofChecks: () => L('измерение выходных факторов', 'output factor measurement'),

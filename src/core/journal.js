@@ -721,6 +721,55 @@ export function beamOf(j, id) {
   return null;
 }
 
+// ---------------------------------------------------------------- что ссылается на пучок и аппарат (с 0.98.1)
+const nonEmpty = (o) => !!o && typeof o === 'object' && Object.keys(o).length > 0;
+/**
+ * Записи журнала, которые ссылаются на пучок или хранятся в нём: калибровки и проверки выхода, пластины, PDD и
+ * профили (измерения и базы), выходные факторы (измерения и базы), проверки и кривые системы планирования. Пучок с
+ * такими записями не удаляется (до 0.98.1 учитывались только калибровки и пластины — записи PDD и выходных факторов
+ * оставались без пучка, базы пропадали). Возвращает список подписей того, что есть; пустой — пучок можно удалить.
+ */
+export function beamRecords(j, beamId) {
+  const b = beamOf(j, beamId)?.beam;
+  const has = (list, test) => (list ?? []).some(test);
+  const out = [];
+  if (has(j.sessions, (s) => (s.beams ?? []).some((x) => x.beamId === beamId))) out.push(L('калибровки и проверки выхода', 'calibrations and output checks'));
+  if (has(j.plateChecks, (p) => p.beamId === beamId)) out.push(L('проверки в пластинах', 'plate checks'));
+  if (has(j.scanChecks, (x) => x.beamId === beamId) || nonEmpty(b?.scanBase?.pdds) || nonEmpty(b?.scanBase?.profiles) || (b?.scanBaseHistory ?? []).length) out.push(L('PDD и профили', 'PDD and profiles'));
+  if (has(j.ofChecks, (x) => x.beamId === beamId) || nonEmpty(b?.ofBase) || (b?.ofBaseHistory ?? []).length) out.push(L('выходные факторы', 'output factors'));
+  if (has(j.tpsChecks, (x) => x.beamId === beamId) || has(j.tpsSystems, (s) => (s.curves ?? []).some((c) => c.beamId === beamId))) out.push(L('проверки системы планирования', 'planning system checks'));
+  return out;
+}
+
+/**
+ * Записи журнала аппарата: записи его пучков (beamRecords), записи kV и брахитерапии, ремонты. Аппарат с такими
+ * записями не удаляется (до 0.98.1 учитывались только калибровки и пластины). Пустой список — можно удалить.
+ */
+export function machineRecords(j, machineId) {
+  const m = (j.machines ?? []).find((x) => x.id === machineId);
+  const out = new Set();
+  if ((j.sessions ?? []).some((s) => s.machineId === machineId)) out.add(L('калибровки и проверки выхода', 'calibrations and output checks'));
+  for (const b of m?.beams ?? []) for (const t of beamRecords(j, b.id)) out.add(t);
+  if ((j.plateChecks ?? []).some((p) => p.machineId === machineId)) out.add(L('проверки в пластинах', 'plate checks'));
+  if ((j.kvRecords ?? []).some((r) => r.machineId === machineId)) out.add(L('записи kV', 'kV records'));
+  if ((j.brachyRecords ?? []).some((r) => r.machineId === machineId)) out.add(L('записи брахитерапии', 'brachytherapy records'));
+  if ((j.services ?? []).some((r) => r.machineId === machineId)) out.add(L('ремонты и сервис', 'service records'));
+  return [...out];
+}
+
+/**
+ * Убрать из систем планирования ссылки на удалённые пучки и аппарат: отметки пучков у систем и «смэтчен с» (аппарат,
+ * смэтченный с удалённым образцом, становится самостоятельным). Меняет j на месте.
+ */
+export function dropTpsLinks(j, { beamIds = [], machineId = '' } = {}) {
+  const gone = new Set(beamIds);
+  for (const s of j.tpsSystems ?? []) {
+    if (Array.isArray(s.beams)) s.beams = s.beams.filter((id) => !gone.has(id));
+    if (machineId && s.matched) s.matched = Object.fromEntries(Object.entries(s.matched).filter(([k, v]) => k !== machineId && v !== machineId));
+  }
+  return j;
+}
+
 // ---------------------------------------------------------------- сроки калибровки
 /** Дата в формате ГГГГ-ММ-ДД → число дней от 1970-01-01 (UTC); NaN, если не дата. */
 export function dayNumber(iso) {

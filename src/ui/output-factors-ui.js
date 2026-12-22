@@ -228,7 +228,7 @@ function baseCardHtml(j, c) {
     </details>`;
   return `<section class="start-card plates-card"><h2><span class="step-no">2</span> <span${ofTip('base')}>${esc(L('Базовые таблицы', 'Baseline tables'))}</span></h2>
     ${list}
-    ${cur ? `<details class="of-cur"><summary>${esc(L(`Базовая таблица для «${ofKeyText(key)}»: полей ${cur.rows.length}`, `Baseline table for “${ofKeyText(key)}”: ${cur.rows.length} fields`))}</summary>${baseTableHtml(cur)}</details>` : `<p class="sub-hint">${esc(L(`Для «${ofKeyText(key)}» базы нет.`, `No baseline for “${ofKeyText(key)}”.`))}</p>`}
+    ${cur ? `<details class="of-cur"><summary>${esc(L(`Базовая таблица для «${ofKeyText(key)}»: полей ${cur.rows.length}`, `Baseline table for “${ofKeyText(key)}”: fields ${cur.rows.length}`))}</summary>${baseTableHtml(cur)}</details>` : `<p class="sub-hint">${esc(L(`Для «${ofKeyText(key)}» базы нет.`, `No baseline for “${ofKeyText(key)}”.`))}</p>`}
     ${paste}${histHtml}</section>`;
 }
 
@@ -328,8 +328,8 @@ function updateCalc(j, c) {
     msgs.unshift({
       level: cmp.nOut ? 'warn' : 'ok',
       text: cmp.nOut
-        ? L(`Вне допуска: ${cmp.nOut} из ${cmp.nCompared} полей; наибольшее отличие от базы ${dpct(cmp.maxAbs)}.`, `Out of tolerance: ${cmp.nOut} of ${cmp.nCompared} fields; largest difference from the baseline ${dpct(cmp.maxAbs)}.`)
-        : L(`Все ${cmp.nCompared} полей в допуске; наибольшее отличие от базы ${dpct(cmp.maxAbs)}.`, `All ${cmp.nCompared} fields within tolerance; largest difference from the baseline ${dpct(cmp.maxAbs)}.`),
+        ? L(`Вне допуска: ${cmp.nOut} из ${cmp.nCompared} полей; наибольшее отличие от базы ${dpct(cmp.maxAbs)}.`, `Out of tolerance: ${cmp.nOut} of ${cmp.nCompared} field(s); largest difference from the baseline ${dpct(cmp.maxAbs)}.`)
+        : L(`В допуске все поля (${cmp.nCompared}); наибольшее отличие от базы ${dpct(cmp.maxAbs)}.`, `All fields within tolerance (${cmp.nCompared}); largest difference from the baseline ${dpct(cmp.maxAbs)}.`),
     });
   }
   const missing = base ? res.rows.filter((r) => r.key && Number.isFinite(r.of) && !r.isRef && !by.get(r.key)?.base).length : 0;
@@ -570,7 +570,7 @@ function record() {
   const s = res.record.summary;
   status(L(
     `Измерение ${fmtDate(res.record.date)} ${res.replaced ? 'заменило запись той же даты' : 'записано в журнал'}: полей ${s.nCompared}, вне допуска ${s.nOut}. Сохраните журнал в файл, если автосохранение не включено.`,
-    `The measurement of ${fmtDate(res.record.date)} ${res.replaced ? 'replaced the record of the same date' : 'has been recorded to the journal'}: ${s.nCompared} fields, ${s.nOut} out of tolerance. Save the journal to the file if autosave is off.`,
+    `The measurement of ${fmtDate(res.record.date)} ${res.replaced ? 'replaced the record of the same date' : 'has been recorded to the journal'}: fields ${s.nCompared}, out of tolerance ${s.nOut}. Save the journal to the file if autosave is off.`,
   ));
 }
 
@@ -597,8 +597,8 @@ function makeBase(source) {
   updateJournal(() => res.journal, 'of');
   render();
   status(res.replaced
-    ? L(`Базовая таблица «${ofKeyText(key)}» заменена (${fmtDate(res.base.date)}, полей ${res.base.rows.length}). Сохраните журнал в файл, если автосохранение не включено.`, `Baseline table “${ofKeyText(key)}” replaced (${fmtDate(res.base.date)}, ${res.base.rows.length} fields). Save the journal to the file if autosave is off.`)
-    : L(`Базовая таблица «${ofKeyText(key)}» поставлена: полей ${res.base.rows.length}. Сохраните журнал в файл, если автосохранение не включено.`, `Baseline table “${ofKeyText(key)}” set: ${res.base.rows.length} fields. Save the journal to the file if autosave is off.`));
+    ? L(`Базовая таблица «${ofKeyText(key)}» заменена (${fmtDate(res.base.date)}, полей ${res.base.rows.length}). Сохраните журнал в файл, если автосохранение не включено.`, `Baseline table “${ofKeyText(key)}” replaced (${fmtDate(res.base.date)}, fields ${res.base.rows.length}). Save the journal to the file if autosave is off.`)
+    : L(`Базовая таблица «${ofKeyText(key)}» поставлена: полей ${res.base.rows.length}. Сохраните журнал в файл, если автосохранение не включено.`, `Baseline table “${ofKeyText(key)}” set: fields ${res.base.rows.length}. Save the journal to the file if autosave is off.`));
 }
 
 /** PDD(d) полей из базовых кривых листа «PDD и профили» (тот же РИП, поле и клин). */
@@ -621,7 +621,7 @@ function fillPdd() {
   }
   persist();
   render();
-  status(n ? L(`PDD на ${fmt(d, 1)} см подставлено из базовых кривых для полей: ${n}.`, `PDD at ${fmt(d, 1)} cm filled from baseline curves for ${n} fields.`) : L('Нет базовых кривых PDD с этими РИП, полями и клином (лист «PDD и профили»).', 'No baseline PDD curves with this SSD, these fields and wedge (“PDD and profiles” sheet).'));
+  status(n ? L(`PDD на ${fmt(d, 1)} см подставлено из базовых кривых для полей: ${n}.`, `PDD at ${fmt(d, 1)} cm filled from baseline curves, fields: ${n}.`) : L('Нет базовых кривых PDD с этими РИП, полями и клином (лист «PDD и профили»).', 'No baseline PDD curves with this SSD, these fields and wedge (“PDD and profiles” sheet).'));
 }
 
 function readFile(file) {

@@ -69,7 +69,7 @@ test('выходные факторы фотонов: база из СП мат�
   assert.equal(await cell(page, 1, 'of'), '0,930');
   assert.equal(await cell(page, 1, 'base'), '0,930');
   assert.match(await cell(page, 1, 'dev'), /^[+−±]0,\d\d % \(±1\)$/);
-  assert.match(await page.locator('#of-msgs').innerText(), /Все 2 полей в допуске/);
+  assert.match(await page.locator('#of-msgs').innerText(), /В допуске все поля \(2\)/);
   await page.click('button[data-of="record"]');
   assert.match(await page.locator('#of-status').innerText(), /10\.03\.2026 записано в журнал: полей 2, вне допуска 0/);
 
@@ -108,6 +108,17 @@ test('выходные факторы фотонов: база из СП мат�
   assert.equal(j.ofChecks[1].summary.nOut, 1);
   assert.equal(j.machines[0].beams[0].ofBase['of@sad100@d10'].source, 'meas');
   assert.equal(j.machines[0].beams[0].ofBaseHistory[0].source, 'tps');
+
+  // 0.98.1: пучок и аппарат с измерениями выходных факторов не удаляются (раньше записи оставались без пучка)
+  await page.goto(`${server.url}/index.html#equipment`);
+  const delBeam = page.locator('button[data-del="beam:m1:b6"]');
+  await delBeam.waitFor();
+  assert.equal(await delBeam.isDisabled(), true);
+  assert.match(await delBeam.getAttribute('title'), /выходные факторы/);
+  assert.equal(await page.locator('button[data-del="beam:m1:e9"]').isDisabled(), false);
+  const delMachine = page.locator('button[data-del="machine:m1"]');
+  assert.equal(await delMachine.isDisabled(), true);
+  assert.match(await delMachine.getAttribute('title'), /У аппарата есть записи в журнале: выходные факторы/);
   assert.deepEqual(errors, []);
   await page.close();
 });

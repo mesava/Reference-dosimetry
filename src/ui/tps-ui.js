@@ -128,7 +128,8 @@ function noBeamsHtml() {
 
 // ------------------------------------------------------------ лист «Системы»
 function systemCardHtml(j, s, n) {
-  const cands = tpsCandidateBeams(j);
+  // выведенный из работы пучок, уже отмеченный в системе, виден с пометкой «выведен» (с 0.98.1): его тесты остаются в реестре
+  const cands = tpsCandidateBeams(j, { keep: s.beams });
   const byMachine = new Map();
   for (const x of cands) {
     if (!byMachine.has(x.machine.id)) byMachine.set(x.machine.id, { machine: x.machine, list: [] });
@@ -154,7 +155,7 @@ function systemCardHtml(j, s, n) {
           .join('')}</div>`;
       }
       return `<div class="tps-mach">${head} ${list
-        .map((x) => `<label class="tps-beam"><input type="checkbox" data-tps-beam="${esc(x.beam.id)}" data-tps="${esc(s.id)}"${s.beams.includes(x.beam.id) ? ' checked' : ''}> ${esc(x.beam.name || L('пучок', 'beam'))} <small>(${esc(kindText(x.kind))})</small></label>`)
+        .map((x) => `<label class="tps-beam${x.retired ? ' tps-retired' : ''}"${x.retired ? ` title="${esc(L('Пучок выведен из работы (в «Оборудовании» снято «используется в измерениях»). Его тесты остаются в реестре и отчёте; снимите отметку, если система его больше не считает.', 'The beam is out of use (“used in measurements” is cleared in Equipment). Its tests stay in the registry and the report; clear the checkbox if the system no longer calculates it.'))}"` : ''}><input type="checkbox" data-tps-beam="${esc(x.beam.id)}" data-tps="${esc(s.id)}"${s.beams.includes(x.beam.id) ? ' checked' : ''}> ${esc(x.beam.name || L('пучок', 'beam'))} <small>(${esc(kindText(x.kind))}${x.retired ? `, ${esc(L('выведен', 'out of use'))}` : ''})</small></label>`)
         .join('')}</div>`;
     })
     .join('');

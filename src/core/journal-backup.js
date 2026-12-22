@@ -47,7 +47,7 @@ export function backupsOf(names, fileName) {
 export function journalHasData(j) {
   if (!j) return false;
   if (String(j.institution || '').trim() || String(j.department || '').trim()) return true;
-  return ['staff', 'chambers', 'electrometers', 'machines', 'sessions', 'plateChecks', 'kvRecords'].some((k) => Array.isArray(j[k]) && j[k].length > 0);
+  return ['staff', 'chambers', 'electrometers', 'machines', 'sessions', 'plateChecks', 'kvRecords', 'brachyRecords', 'sourceChecks', 'scanChecks', 'ofChecks', 'services', 'tpsSystems', 'tpsChecks'].some((k) => Array.isArray(j[k]) && j[k].length > 0);
 }
 
 /** Какие копии удалить, чтобы осталось keep последних. */

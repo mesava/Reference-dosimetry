@@ -472,3 +472,23 @@ test('система планирования: смэтченные ускори
   assert.deepEqual(jj.tpsSystems[0].matched, {});
   assert.deepEqual(errors, []);
 });
+
+test('система планирования: выведенный пучок, уже отмеченный в системе, виден в карточке с пометкой «выведен» (0.98.1)', async () => {
+  const { page, errors } = await openPage(browser);
+  const j0 = structuredClone(JOURNAL);
+  j0.machines[0].beams.find((b) => b.id === 'b10').active = false;
+  j0.tpsSystems = [{ id: 't1', name: '', product: 'monaco', version: '6.1.4', algorithms: [{ id: 'a1', algo: 'xvmc' }], beams: ['b6', 'b10'] }];
+  await seed(page, j0);
+  await page.goto(`${server.url}/index.html#tps`);
+  await page.waitForSelector('[data-tps-card]');
+  const retired = page.locator('label.tps-retired');
+  assert.equal(await retired.count(), 1);
+  assert.match(norm([await retired.innerText()])[0], /10 МВ \(фотоны, выведен\)/);
+  assert.equal(await retired.locator('input[data-tps-beam="b10"]').isChecked(), true);
+  // снять отметку — пучок уходит из системы и из карточки
+  await page.click('input[data-tps-beam="b10"]');
+  await page.waitForFunction(() => !document.querySelector('label.tps-retired'));
+  assert.deepEqual((await journalOf(page)).tpsSystems[0].beams, ['b6']);
+  assert.deepEqual(errors, []);
+  await page.close();
+});

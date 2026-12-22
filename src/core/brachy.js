@@ -5,7 +5,6 @@
 
 import { L } from './i18n.js';
 import { ru } from './units.js';
-import { temperaturePressure, polarity } from './common.js';
 import {
   HALF_LIVES,
   KSM_SOURCES,
@@ -15,7 +14,6 @@ import {
   KSM_NO_DATA_U_HDR_PDR,
   CERT_TOLERANCE,
   LEAKAGE_IGNORE,
-  STABILITY_TOL,
   WELL_REPEAT,
   PHANTOM_KR,
   PHANTOM_KZP_IR,
@@ -25,7 +23,6 @@ import {
   APPROX_TO_DGMP,
   PHANTOM_IR,
   PHANTOM_CO60,
-  PHANTOM_DOSE_RATE_FACTOR,
   APPLICATOR_KA_STEEL,
 } from './brachy-data.js';
 
@@ -413,92 +410,12 @@ export function wellStrength({ N, nUnit = 'Gy·m2/(h·A)', amps, kTP = 1, kLeak:
 }
 
 /**
- * Калибровочный коэффициент колодезной камеры по источнику известной силы: TRS-492, ур. (23)–(24):
- * N = K̇(t_ref)/(M(t_meas)·k_dec). U — сила на t_ref, amps — исправленный ток, А. Результат — Гр·м²·ч⁻¹·А⁻¹.
- */
-export function wellCalibration({ U, amps, kDec: kd = 1 }) {
-  return (U * 1e-6) / (amps * kd);
-}
-
-/**
  * Перекрёстная калибровка рабочей камеры по эталонной на том же нуклиде и в том же держателе: TRS-492, ур. (18)–(19):
  * N_field = M_ref/M_field · N_ref · k_sm,sm0. Показания — исправленные и приведённые к одному времени.
  * Перекрёстная калибровка между разными нуклидами (¹⁹²Ir ↔ ⁶⁰Co) не допускается (разд. 7.7).
  */
 export function crossCalibrate({ mRef, mField, nRef, kSm = 1 }) {
   return (mRef / mField) * nRef * kSm;
-}
-
-/** Долговременная стабильность: отклонение от исходного значения, %, и ok при |Δ| ≤ 0,5 % (TRS-492, разд. 8.5). */
-export function stabilityCheck(value, baseline) {
-  const dev = ((value - baseline) / baseline) * 100;
-  return { dev, ok: Math.abs(dev) <= STABILITY_TOL };
-}
-
-/**
- * Полный расчёт по колодезной камере на числах (поля формы разбирает интерфейс).
- * readings — серия показаний (одна единица), leak — ток утечки в тех же единицах (необязательно); T, P (кПа), T0, P0;
- * pol: { mNormal, mOpposite } и ks: { m1, m2, v1, v2 } — необязательно; kSm — число или { sm, sm0 };
- * tMeas, tRef — мс UTC; halfDays — t½, сут; cert — { U, type, seeds } на t_ref (необязательно).
- * @returns {{ U:number, mGyh:number, Umeas:number, factors:object, compare?:object, messages:Array }}
- */
-export function computeWell(p) {
-  const messages = [];
-  const add = (level, text, ref = null) => messages.push({ level, scope: 'brachy', text, ref });
-  const xs = (p.readings ?? []).filter(Number.isFinite);
-  if (!xs.length) {
-    add('error', L('Нет показаний электрометра.', 'No electrometer readings.'));
-    return { U: NaN, mGyh: NaN, Umeas: NaN, factors: {}, messages };
-  }
-  const mean = xs.reduce((s, x) => s + x, 0) / xs.length;
-  const rd = readingToAmps({ value: mean, unit: p.unit, time: p.time, timeUnit: p.timeUnit });
-  if (rd.error) {
-    add('error', rd.error);
-    return { U: NaN, mGyh: NaN, Umeas: NaN, factors: {}, messages };
-  }
-  const leakA = Number.isFinite(p.leak) ? readingToAmps({ value: p.leak, unit: p.unit, time: p.time, timeUnit: p.timeUnit }).amps : NaN;
-  const kl = kLeak(rd.amps, leakA);
-  if (Number.isFinite(leakA) && leakA !== 0) {
-    if (kl.ignored) add('info', L(`Утечка ${ru(kl.ratio * 100, 2)} % показания — меньше 0,1 %, не учитывается.`, `Leakage is ${(kl.ratio * 100).toFixed(2)}% of the reading, below 0.1%; it is ignored.`), `${REF.trs492}, разд. 8.2.3.4`);
-    else add('warn', L(`Утечка ${ru(kl.ratio * 100, 2)} % показания — учтена поправкой k_leak = ${ru(kl.value, 4)}.`, `Leakage is ${(kl.ratio * 100).toFixed(2)}% of the reading; corrected with k_leak = ${kl.value.toFixed(4)}.`), `${REF.trs492}, разд. 8.2.3.4`);
-  }
-  const kTP = Number.isFinite(p.T) && Number.isFinite(p.P)
-    ? temperaturePressure({ T: p.T, P: p.P, T0: p.T0 ?? 20, P0: p.P0 ?? 101.325, abs0: 273.15 })
-    : 1;
-  const kPol = p.pol && Number.isFinite(p.pol.mNormal) && Number.isFinite(p.pol.mOpposite) ? polarity(p.pol.mNormal, p.pol.mOpposite) : 1;
-  let kS = 1;
-  if (p.ks && Number.isFinite(p.ks.m1) && Number.isFinite(p.ks.m2)) {
-    const r = ksWell({ ...p.ks, model: p.model });
-    if (r.error) add('error', L(`k_s: ${r.error}.`, `k_s: ${r.error}.`), `${REF.trs492}, ур. (33)`);
-    else {
-      kS = r.preferLinear ? r.linear : r.value;
-      if (r.preferLinear) {
-        add('info', L(`Для PTW TW/TN33004 зависимость 1/I от 1/V линейная (Schüller et al. 2015): k_s = ${ru(r.linear, 4)} по линейному варианту; по ур. (33) было бы ${ru(r.value, 4)}.`, `For the PTW TW/TN33004, 1/I is linear in 1/V (Schüller et al. 2015): k_s = ${r.linear.toFixed(4)} from the linear form; Eq. (33) would give ${r.value.toFixed(4)}.`), `${REF.trs492}, разд. 8.2.3.7`);
-      }
-    }
-  }
-  const kElec = Number.isFinite(p.kElec) ? p.kElec : 1;
-  let kSm = 1;
-  if (Number.isFinite(p.kSm)) kSm = p.kSm;
-  else if (p.kSm && typeof p.kSm === 'object') {
-    const k = ksmLookup(p.kSm.sm, p.kSm.sm0, p.kSm);
-    kSm = k.value;
-    if (!k.inTable) {
-      add('info', L(`Для этой камеры или моделей источников нет данных в табл. 8: k_sm,sm0 = 1, к неопределённости добавляется ${ru(k.u, 0)} %.`, `Table 8 has no data for this chamber or source models: k_sm,sm0 = 1, ${k.u}% is added to the uncertainty.`), `${REF.trs492}, разд. 8.3`);
-    }
-  }
-  let kd = 1;
-  if (Number.isFinite(p.tMeas) && Number.isFinite(p.tRef)) {
-    if (!(p.halfDays > 0)) add('error', L('Не задан период полураспада.', 'The half-life is not set.'));
-    else kd = kDec(p.tMeas, p.tRef, p.halfDays);
-  }
-  const at = wellStrength({ N: p.N, nUnit: p.nUnit, amps: rd.amps, kTP, kLeak: kl.value, kElec, kPol, kS, kSm, kDec: kd });
-  const out = { U: at.U, mGyh: at.mGyh, Umeas: at.U / kd, factors: at.factors, messages };
-  if (p.cert && p.cert.U > 0 && Number.isFinite(at.U)) {
-    out.compare = compareCertificate({ measured: at.U, certificate: p.cert.U, type: p.cert.type, seeds: p.cert.seeds });
-    add(out.compare.level === 'ok' ? 'info' : out.compare.level, out.compare.text, out.compare.ref);
-  }
-  return out;
 }
 
 // ——— Метод цилиндрического фантома PTW 9193 ———
@@ -603,14 +520,6 @@ export function phantomOwnFactor({ wellMGyh, N, nUnit = 'Gy/nC', rate, calib = '
   const kTot = wellMGyh / 1e3 / (n * rate);
   const unitKzp = phantomFactor({ calib, kzp: 1, kQ, nuclide });
   return { kTot, kzp: kTot / unitKzp };
-}
-
-/**
- * Мощность поглощённой дозы в воде в точке измерения фантома: Ḋ_w,zp (сГр/мин; 8 см) = 0,2435 · K̇ (мГр/ч; 1 м),
- * руководство PTW 9193, ур. (15). Только для ¹⁹²Ir.
- */
-export function phantomDoseRate(mGyh, nuclide = 'Ir-192') {
-  return nuclide === 'Ir-192' ? PHANTOM_DOSE_RATE_FACTOR * mGyh : NaN;
 }
 
 /** Справочная k_A для стального аппликатора (Azhari 2012, табл. 2): ¹⁹²Ir 1,0165, ⁶⁰Co 1,0267. */
